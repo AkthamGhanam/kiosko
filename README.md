@@ -14,6 +14,17 @@ El cliente pide hablando (no hay teclado: nadie escribe en un kiosko) o tocando 
 
 Las capturas usan las cuentas de ejemplo de `npm run demo` y el campo de texto de pruebas (`?teclado=1`).
 
+## En producción
+
+Vercel publica la rama `main` en **https://kiosko-eta.vercel.app** (Postgres de Neon). Al abrirlo pide iniciar sesión con una cuenta de ANA; no hay una tienda de ejemplo pública.
+
+Ponerlo a funcionar en un local:
+
+1. Abre esa dirección en la pantalla del local, en Chrome o Edge. Desde el panel de ANA se llega con *Conexiones → Kiosko → Abrir kiosko*.
+2. Inicia sesión con el correo y la contraseña del panel. Se hace una sola vez por equipo.
+3. Toca la pantalla y permite el micrófono cuando el navegador lo pida.
+4. Deja el navegador en pantalla completa (o en modo kiosko), para que no se vean la barra de direcciones ni las pestañas.
+
 ## Qué sale de cada cuenta
 
 El kiosko no trae nombres, colores, productos ni frases de nadie. Todo lo propio llega de lo que la empresa cargó en su panel de ANA ([ANA-orb](https://github.com/AkthamGhanam/ANA-orb)) y guarda el servidor [ANA-AI](https://github.com/AkthamGhanam/ANA-AI):
@@ -33,6 +44,19 @@ El kiosko no trae nombres, colores, productos ni frases de nadie. Todo lo propio
 Una cuenta recién creada, sin ficha ni inventario, entra igual: el asistente se llama ANA, habla español y el menú está vacío hasta que cargue productos. Un producto sin precio numérico ("A consultar") no se ofrece.
 
 Los cambios hechos en el panel de ANA llegan solos al kiosko en un minuto como mucho (`ANA_SINCRONIZAR_SEGUNDOS`), sin recargar la página.
+
+### Qué funciona hoy y qué depende de los otros repositorios
+
+El kiosko usa solo rutas que ANA-AI ya tiene, así que lo de la tabla de arriba funciona sin cambiar nada más. Lo que sigue depende de cambios en los otros dos repositorios:
+
+| Qué | Dónde se resuelve | Mientras tanto |
+|---|---|---|
+| Que el panel no pise las existencias que descontó el kiosko | ANA-orb: el panel lee el inventario del servidor antes de guardar (versión que trae la tarjeta *Kiosko* en Conexiones) | Con un panel anterior, guardar el inventario después de una venta vuelve a escribir las existencias viejas |
+| Descontar existencias por producto, sin leer y reescribir el inventario | ANA-AI: ruta `POST /inventario/descontar/<cuenta>` | El kiosko lee el inventario, resta lo vendido y lo guarda completo |
+| Ver los pedidos del kiosko en el panel y que ANA sepa cuánto se vendió | ANA-AI: rutas `/kiosko/pedidos/<cuenta>` | Los pedidos se ven en `/admin` de este kiosko |
+| Datos de pago en el comprobante, saludo y voz propios del kiosko | ANA-AI: bloque `kiosko` en la ficha (el panel ya lo envía) | El comprobante pide pagar en caja con el número de orden; saluda con el saludo del asistente; todas las cuentas usan la voz de `ELEVENLABS_VOICE_ID` |
+
+Cuando ANA-AI tenga esas rutas, este kiosko necesita un cambio pequeño para usarlas (hoy no las llama).
 
 ## Sesión: una cuenta por kiosko
 
@@ -130,7 +154,7 @@ Decisiones importantes:
 - **Descuento atómico.** Cada línea descuenta con un `UPDATE ... WHERE stock >= cantidad` dentro de una transacción: dos kioskos de la misma cuenta nunca dejan las existencias en negativo. Cada cuenta lleva su propia numeración de órdenes (A-0001…).
 - **Existencias con ANA.** ANA es la fuente. Lo vendido queda como "pendiente" hasta que se descuenta en el inventario de ANA; mientras tanto, lo disponible es *existencias de ANA − pendiente*. Si ANA no responde, el kiosko sigue vendiendo con la última copia y reintenta después (`lib/ana/sincronizar.ts`).
 
-> **Límite conocido.** ANA-AI hoy solo permite reemplazar el inventario completo, y el panel guarda el suyo desde la copia del navegador. Si alguien edita el inventario en el panel después de una venta del kiosko, el panel puede volver a escribir las existencias anteriores. Se resuelve con un descuento por producto en ANA-AI y con que el panel lea el inventario del servidor antes de guardar.
+> **Límite conocido.** ANA-AI hoy solo permite reemplazar el inventario completo, así que el kiosko lo lee, resta lo vendido y lo vuelve a guardar. Entre esa lectura y ese guardado hay un instante en el que un guardado del panel puede cruzarse. Además, un panel que no lea el inventario del servidor antes de guardar vuelve a escribir las existencias que tenía en el navegador. Ver [qué depende de los otros repositorios](#qué-funciona-hoy-y-qué-depende-de-los-otros-repositorios).
 
 ### Estructura
 
@@ -163,7 +187,7 @@ El intérprete local entiende cómo habla la gente: muletillas y palabras alarga
 
 ## Publicar
 
-- **Vercel + Postgres (Neon):** `scripts/vercel-build.mjs` crea las tablas que falten. Solo agrega: las tablas del kiosko anterior (una sola tienda) siguen en el esquema, sin uso, para no borrar pedidos de una base existente. Cuando ya no hagan falta, se quitan del final de `prisma/schema.prisma`.
+- **Vercel + Postgres (Neon):** cada pull request tiene su vista previa y `main` es producción. `scripts/vercel-build.mjs` crea las tablas que falten. Solo agrega: las tablas del kiosko anterior (una sola tienda) siguen en el esquema, sin uso, para no borrar pedidos de una base existente. Cuando ya no hagan falta, se quitan del final de `prisma/schema.prisma`.
 - **Docker:** el `Dockerfile` guarda la base SQLite en `/data`; monta ahí un volumen.
 - Con varios servidores a la vez, el aviso en vivo de `/admin` (SSE) solo llega desde el servidor que registró el pedido; el panel igual se refresca cada 20 s.
 
