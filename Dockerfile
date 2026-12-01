@@ -8,8 +8,8 @@ COPY prisma ./prisma
 RUN npm ci
 COPY . .
 RUN npm run build
-# La base SQLite vive en /data: monta ahí un volumen para que el inventario no se pierda al redesplegar.
+# La base SQLite vive en /data: monta ahí un volumen para que los pedidos no se pierdan al redesplegar.
 ENV NODE_ENV=production DATABASE_URL=file:/data/kiosko.db
 RUN mkdir -p /data
 EXPOSE 3000
-CMD ["sh", "-c", "npx prisma migrate deploy && npx prisma db seed && npx next start -p ${PORT:-3000}"]
+CMD ["sh", "-c", "npx prisma migrate deploy && npx next start -p ${PORT:-3000}"]

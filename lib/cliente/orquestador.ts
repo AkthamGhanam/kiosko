@@ -1,86 +1,145 @@
 "use client";
-// Orquesta la experiencia: conversación, carrito, voz, animaciones de ANA y factura.
-import { agregarMensaje, fijar, obtener } from "./store";
-import { VozElevenLabs, VozNavegador, audioCtx, escuchar, escucharGrabando, grabacionSoportada, microfonoSoportado, type MotorVoz } from "./voz";
-import type { FacturaCliente, ProductoCliente, RespuestaAna } from "./tipos";
-import { MIN_GRAMOS, frasePago } from "../config";
-import { formatoDinero, formatoGramos } from "../dinero";
+// Orquesta la experiencia: sesión de la cuenta, conversación, carrito, voz y factura.
+// Todo lo que el asistente dice por su cuenta (saludo, "¿algo más?") sale del perfil de la cuenta.
+import { agregarMensaje, conversacionVacia, fijar, obtener, olvidarCuenta } from "./store";
+import { VozElevenLabs, VozNavegador, audioCtx, escuchar, escucharGrabando, fijarIdioma, grabacionSoportada, microfonoSoportado, type MotorVoz } from "./voz";
+import { pulso } from "./pulso";
+import { api, alTerminarSesion } from "./api";
+import type { ConfigVoz, DatosCuenta, FacturaCliente, ProductoCliente, RespuestaAsistente } from "./tipos";
+import { frases } from "../ana/perfil";
+import { formatoTotales } from "../dinero";
+import { formatoCantidad, reglaDe } from "../unidades";
 
 let voz: MotorVoz | null = null;
 let ultimoCanal: "voz" | "texto" | "tactil" = "tactil";
 let detenerEscucha: (() => void) | null = null;
 let turno = 0; // invalida respuestas viejas al reiniciar
-let cfgVoz: { tts: "elevenlabs" | "navegador"; stt: "elevenlabs" | "groq" | "navegador" } = { tts: "navegador", stt: "navegador" };
-let vozLista: Promise<void> | null = null;
+let cfgVoz: ConfigVoz = { tts: "navegador", stt: "navegador" };
+let enviando = false;
 
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const fr = () => frases(obtener().perfil);
 
 function motor() {
-  if (!voz) voz = new VozNavegador();
+  if (!voz) voz = cfgVoz.tts === "elevenlabs" ? new VozElevenLabs() : new VozNavegador();
   return voz;
 }
 
-/** Al cargar la página: pregunta al servidor qué voz hay (ElevenLabs o la del navegador)
- * y deja el saludo generado para que ANA hable sin espera al primer toque. */
-export function prepararVoz() {
-  vozLista ??= (async () => {
-    try {
-      const res = await fetch("/api/voz", { cache: "no-store", signal: AbortSignal.timeout(3000) });
-      if (res.ok) cfgVoz = await res.json();
-    } catch {
-      /* sin servidor de voz: navegador */
-    }
-    if (cfgVoz.tts === "elevenlabs" && !voz) {
-      const v = new VozElevenLabs();
-      v.precargar(SALUDO);
-      voz = v;
-    }
-  })();
-  return vozLista;
+/** Corta voz, micrófono y respuestas en curso (al cambiar de cuenta o empezar de nuevo). */
+function silenciar() {
+  turno++;
+  voz?.callar();
+  detenerEscucha?.();
+  detenerEscucha = null;
+  pulso.mic = 0;
 }
+
+// ---------- sesión y datos de la cuenta ----------
+
+function aplicarCuenta(d: DatosCuenta) {
+  const otraCuenta = obtener().correo !== d.correo;
+  const otraVoz = cfgVoz.tts !== d.voz.tts;
+  cfgVoz = d.voz;
+  fijarIdioma(d.perfil.idioma);
+  if (otraCuenta || otraVoz) {
+    // cada cuenta tiene su propio asistente: no se reutiliza nada de la anterior (ni el audio en memoria)
+    silenciar();
+    voz = null;
+  }
+  if (otraCuenta) olvidarCuenta("kiosko");
+  fijar({ pantalla: "kiosko", correo: d.correo, perfil: d.perfil, productos: d.productos, conectado: d.conectado, sinInventario: d.sinInventario });
+  if (cfgVoz.tts === "elevenlabs" && !obtener().iniciado) {
+    // el saludo se genera de antemano para que suene sin espera al primer toque
+    const m = motor();
+    if (m instanceof VozElevenLabs) m.precargar(fr().saludo);
+  }
+}
+
+/** Averigua si hay sesión en este kiosko y trae los datos de su cuenta. */
+export async function cargarCuenta(forzar = false): Promise<boolean> {
+  const res = await api(`/api/cuenta${forzar ? "?forzar=1" : ""}`).catch(() => null);
+  if (!res) {
+    if (obtener().pantalla === "cargando") setTimeout(() => void cargarCuenta(), 3000); // sin red: se reintenta
+    return false;
+  }
+  if (res.status === 401) {
+    if (obtener().pantalla !== "acceso") olvidarCuenta("acceso");
+    return false;
+  }
+  if (!res.ok) return false;
+  aplicarCuenta((await res.json()) as DatosCuenta);
+  return true;
+}
+
+/** Refresco periódico: lo que la empresa cambie en ANA (precios, productos, su asistente) llega solo. */
+export async function refrescarCuenta() {
+  const e = obtener();
+  if (e.pantalla !== "kiosko" || e.estado === "pensando") return;
+  await cargarCuenta();
+}
+
+export async function entrar(correo: string, clave: string): Promise<string | null> {
+  const res = await fetch("/api/sesion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ correo, clave }) }).catch(() => null);
+  if (!res) return "No hay conexión con el servidor.";
+  if (!res.ok) return ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "No se pudo iniciar sesión.";
+  return (await cargarCuenta(true)) ? null : "No se pudieron leer los datos de la cuenta.";
+}
+
+/** Modo gestión: pide la contraseña de la cuenta antes de salir o abrir el panel. */
+export async function abrirGestion(clave: string): Promise<string | null> {
+  const res = await api("/api/sesion/gestion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clave }) }).catch(() => null);
+  if (!res) return "No hay conexión con el servidor.";
+  return res.ok ? null : ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "No se pudo comprobar la contraseña.";
+}
+
+export async function salir(): Promise<string | null> {
+  const res = await fetch("/api/sesion", { method: "DELETE" }).catch(() => null);
+  if (!res?.ok) return ((await res?.json().catch(() => null)) as { error?: string } | null)?.error ?? "No se pudo cerrar la sesión.";
+  silenciar();
+  voz = null;
+  olvidarCuenta("acceso");
+  return null;
+}
+
+alTerminarSesion(() => {
+  silenciar();
+  voz = null;
+  olvidarCuenta("acceso");
+});
+
+// ---------- conversación ----------
 
 const usarGrabacion = () => cfgVoz.stt !== "navegador" && grabacionSoportada();
 
 export async function decir(texto: string) {
-  agregarMensaje("ana", texto);
-  fijar({ estadoAna: "hablando" });
+  agregarMensaje("asistente", texto);
+  fijar({ estado: "hablando" });
   try {
     if (obtener().vozDisponible) await motor().hablar(texto);
     else await esperar(Math.min(4000, 900 + texto.length * 35));
   } finally {
-    fijar((e) => (e.estadoAna === "hablando" ? { estadoAna: "reposo" } : {}));
+    fijar((e) => (e.estado === "hablando" ? { estado: "reposo" } : {}));
   }
 }
 
-const SALUDO = `¡Hola, soy ANA! ¿Qué te pongo hoy?`;
-
-/** Primer toque del cliente: desbloquea audio y micrófono, y ANA saluda. */
+/** Primer toque del cliente: desbloquea audio y micrófono, y el asistente saluda. */
 export async function comenzar() {
+  if (obtener().iniciado) return;
   audioCtx(); // se desbloquea el audio dentro del gesto del usuario (requisito de los navegadores)
-  const listo = prepararVoz();
   motor();
-  if (obtener().animAna === "fuera") {
-    fijar({ animAna: "entrar" });
-    await esperar(1400);
-  }
-  await listo;
-  fijar({ microfonoDisponible: usarGrabacion() || microfonoSoportado() });
-  saludar();
-  await decir(SALUDO);
-  escucharSiPregunta(SALUDO);
+  const miTurno = ++turno;
+  fijar({ iniciado: true, microfonoDisponible: usarGrabacion() || microfonoSoportado() });
+  ultimoCanal = "voz";
+  const saludo = fr().saludo;
+  await decir(saludo);
+  escucharSiPregunta(saludo, miTurno);
 }
 
-/** En el kiosko nadie escribe: si ANA terminó con una pregunta, vuelve a escuchar sola. */
+/** En el kiosko nadie escribe: si el asistente terminó con una pregunta, vuelve a escuchar solo. */
 function escucharSiPregunta(frase: string, miTurno = turno) {
   const e = obtener();
-  if (miTurno !== turno || !e.microfonoDisponible || ultimoCanal === "tactil" || e.fase !== "pedido") return;
-  if (/\?\s*$/.test(frase) && e.estadoAna === "reposo") iniciarEscucha();
-}
-
-/** El saludo con la mano dura lo mismo aunque la voz falle o sea muy corta. */
-function saludar() {
-  fijar({ animAna: "saludar" });
-  setTimeout(() => fijar((e) => (e.animAna === "saludar" ? { animAna: "reposo" } : {})), 2600);
+  if (miTurno !== turno || !e.microfonoDisponible || ultimoCanal === "tactil" || e.fase !== "pedido" || e.pantalla !== "kiosko") return;
+  if (/\?\s*$/.test(frase) && e.estado === "reposo") iniciarEscucha();
 }
 
 export async function enviarMensaje(texto: string, canal: "voz" | "texto") {
@@ -89,12 +148,12 @@ export async function enviarMensaje(texto: string, canal: "voz" | "texto") {
   ultimoCanal = canal;
   motor().callar();
   agregarMensaje("cliente", t);
-  fijar({ estadoAna: "pensando", textoParcial: "" });
+  fijar({ estado: "pensando", textoParcial: "" });
   const miTurno = ++turno;
   const e = obtener();
-  let r: RespuestaAna;
+  let r: RespuestaAsistente;
   try {
-    const res = await fetch("/api/ana", {
+    const res = await api("/api/asistente", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -110,22 +169,22 @@ export async function enviarMensaje(texto: string, canal: "voz" | "texto") {
     r = await res.json();
   } catch {
     if (miTurno !== turno) return;
-    fijar({ estadoAna: "reposo" });
-    await decir("Perdí la conexión. ¿Me lo repites?");
+    fijar({ estado: "reposo" });
+    if (obtener().pantalla === "kiosko") await decir(fr().sinConexion);
     return;
   }
   if (miTurno !== turno) return;
-  const antes = new Set(e.carrito.map((i) => `${i.productoId}:${i.gramos}`));
-  const nuevo = r.carrito.find((i) => !antes.has(`${i.productoId}:${i.gramos}`));
+  const antes = new Set(e.carrito.map((i) => `${i.productoId}:${i.cantidad}`));
+  const nuevo = r.carrito.find((i) => !antes.has(`${i.productoId}:${i.cantidad}`));
   fijar({
     carrito: r.carrito,
     esperandoConfirmacion: r.esperandoConfirmacion,
     ultimoAgregado: nuevo?.productoId ?? null,
     proveedor: r.proveedor,
     sugerencia: r.sugerencia ?? [],
-    // si ANA no entendió o hay varias opciones, se abre el menú para que el cliente toque
+    // si no entendió o hay varias opciones, se abre el menú para que el cliente toque
     ...(r.abrirMenu ? { menuAbierto: true, categoriaMenu: r.categoriaMenu ?? null } : nuevo ? { menuAbierto: false } : {}),
-    // si ANA armó el pedido por voz/texto, se despliega el detalle para que el cliente lo revise
+    // si el pedido se armó hablando, se despliega el detalle para que el cliente lo revise
     carritoAbierto: nuevo && r.carrito.length > 1 ? true : obtener().carritoAbierto,
   });
   if (r.factura) {
@@ -136,7 +195,7 @@ export async function enviarMensaje(texto: string, canal: "voz" | "texto") {
   escucharSiPregunta(r.respuesta, miTurno);
 }
 
-// ---------- sugerencias de receta y menú ----------
+// ---------- recomendaciones y menú ----------
 export function aceptarSugerencia() {
   const { sugerencia } = obtener();
   if (!sugerencia.length) return;
@@ -146,18 +205,18 @@ export function aceptarSugerencia() {
     const carrito = [...e.carrito];
     for (const s of sugerencia) {
       const i = carrito.findIndex((c) => c.productoId === s.productoId);
-      if (i >= 0) carrito[i] = { ...carrito[i], gramos: carrito[i].gramos + s.gramos };
+      if (i >= 0) carrito[i] = { ...carrito[i], cantidad: carrito[i].cantidad + s.cantidad };
       else carrito.push({ ...s });
     }
     return { carrito, sugerencia: [], esperandoConfirmacion: true, ultimoAgregado: sugerencia[0].productoId, carritoAbierto: true };
   });
-  void decir("Listo, agregados. ¿Te lo confirmo?");
+  void decir(fr().agregados);
 }
 
 export function rechazarSugerencia() {
   fijar({ sugerencia: [] });
   ultimoCanal = "tactil";
-  void decir("Dale. ¿Qué más te pongo?");
+  void decir(fr().queMas);
 }
 
 export function abrirMenu(categoria: string | null = null) {
@@ -168,120 +227,103 @@ export function cerrarMenu() {
 }
 
 // ---------- táctil ----------
-export function agregarTactil(p: ProductoCliente, gramos: number) {
+export function agregarTactil(p: ProductoCliente, cantidad: number) {
   ultimoCanal = "tactil";
   fijar((e) => {
     const existe = e.carrito.find((i) => i.productoId === p.id);
-    const carrito = existe
-      ? e.carrito.map((i) => (i.productoId === p.id ? { ...i, gramos: i.gramos + gramos } : i))
-      : [...e.carrito, { productoId: p.id, gramos }];
+    const carrito = existe ? e.carrito.map((i) => (i.productoId === p.id ? { ...i, cantidad: i.cantidad + cantidad } : i)) : [...e.carrito, { productoId: p.id, cantidad }];
     return { carrito, esperandoConfirmacion: true, ultimoAgregado: p.id };
   });
-  if (obtener().estadoAna !== "hablando") {
-    void decir("¿Algo más?");
-  }
+  if (obtener().estado !== "hablando") void decir(fr().algoMas);
 }
 
-export function cambiarGramos(productoId: number, gramos: number) {
+export function cambiarCantidad(p: ProductoCliente, cantidad: number) {
   fijar((e) => ({
-    // por debajo del mínimo de la tienda, la línea se quita
-    carrito: gramos < MIN_GRAMOS ? e.carrito.filter((i) => i.productoId !== productoId) : e.carrito.map((i) => (i.productoId === productoId ? { ...i, gramos } : i)),
+    // por debajo de lo mínimo que se vende, la línea se quita
+    carrito: cantidad < reglaDe(p.unidad).min ? e.carrito.filter((i) => i.productoId !== p.id) : e.carrito.map((i) => (i.productoId === p.id ? { ...i, cantidad } : i)),
   }));
   if (!obtener().carrito.length) fijar({ esperandoConfirmacion: false });
 }
 
 export async function confirmarTactil() {
   const e = obtener();
-  if (!e.carrito.length || e.estadoAna === "pensando") return;
+  if (!e.carrito.length || e.estado === "pensando") return;
   motor().callar();
-  fijar({ estadoAna: "pensando" });
+  detenerEscucha?.();
+  fijar({ estado: "pensando" });
   const miTurno = ++turno;
-  const res = await fetch("/api/pedidos", {
+  const res = await api("/api/pedidos", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ items: e.carrito, canal: ultimoCanal }),
   }).catch(() => null);
   if (miTurno !== turno) return;
   const data = res ? await res.json().catch(() => null) : null;
-  if (!res || !data) {
-    fijar({ estadoAna: "reposo" });
-    await decir("Disculpa, no pude registrar el pedido. Intenta de nuevo.");
+  if (!res || !data || (!res.ok && res.status !== 409)) {
+    fijar({ estado: "reposo" });
+    if (obtener().pantalla === "kiosko") await decir(fr().noRegistro);
     return;
   }
   if (!data.ok) {
-    const sin = (data.rechazadas ?? []).map((x: { nombre: string; disponibles: number }) => `${x.nombre} (quedan ${formatoGramos(x.disponibles)})`).join(", ");
-    fijar({ estadoAna: "reposo" });
-    await decir(`No me alcanza el inventario para ${sin}. Ajusta las cantidades y lo intentamos otra vez.`);
-    await refrescarProductos();
+    const sin = (data.rechazadas ?? []).map((x: { nombre: string; unidad: string; disponibles: number }) => `${x.nombre} (${formatoCantidad(x.disponibles, x.unidad)})`).join(", ");
+    fijar({ estado: "reposo" });
+    await decir(fr().noAlcanza(sin));
+    await cargarCuenta(true);
     return;
   }
   let frase = data.frase as string;
-  if (data.rechazadas?.length) {
-    const sin = data.rechazadas.map((x: { nombre: string }) => x.nombre).join(", ");
-    frase = `No me alcanzó el inventario para ${sin}, así que lo dejé fuera. ${frase}`;
-  }
+  if (data.rechazadas?.length) frase = `${fr().fuera(data.rechazadas.map((x: { nombre: string }) => x.nombre).join(", "))} ${frase}`;
   await cerrarConFactura(data.factura, frase);
 }
 
 // ---------- cierre ----------
 async function cerrarConFactura(factura: FacturaCliente, frase: string) {
   const miTurno = turno;
-  fijar({ factura, esperandoConfirmacion: false, estadoAna: "reposo", carritoAbierto: false });
-  void refrescarProductos();
-  await decir(frase || frasePago(formatoDinero(factura.totalCents)));
+  fijar({ factura, esperandoConfirmacion: false, estado: "reposo", carritoAbierto: false, menuAbierto: false, sugerencia: [] });
+  void cargarCuenta(true); // existencias al día después de la venta
+  await decir(frase || fr().total(formatoTotales(factura.totales)));
   if (miTurno !== turno) return;
-  fijar({ animAna: "salir" });
-  await esperar(1200);
-  if (miTurno !== turno) return;
-  fijar({ fase: "factura", animAna: "fuera" });
+  fijar({ fase: "factura" });
 }
 
 export async function nuevoPedido() {
-  turno++;
-  motor().callar();
-  detenerEscucha?.();
-  fijar({ fase: "pedido", factura: null, carrito: [], esperandoConfirmacion: false, mensajes: [], ultimoAgregado: null, estadoAna: "reposo", animAna: "entrar", sugerencia: [], menuAbierto: false, categoriaMenu: null });
+  silenciar();
+  fijar(conversacionVacia());
   const miTurno = turno;
-  await esperar(1500);
-  saludar();
-  const frase = "¡Hola! ¿Qué te pongo?";
-  await decir(frase);
+  await esperar(500);
+  if (miTurno !== turno) return;
+  const frase = fr().otraVez;
   ultimoCanal = "voz";
+  await decir(frase);
   escucharSiPregunta(frase, miTurno);
-}
-
-export async function refrescarProductos() {
-  const res = await fetch("/api/productos", { cache: "no-store" }).catch(() => null);
-  if (!res?.ok) return;
-  const { productos } = await res.json();
-  fijar({ productos });
 }
 
 // ---------- micrófono ----------
 const sinMicrofono = (err: string) => {
   if (err === "not-allowed" || err === "service-not-allowed" || err === "no_soportado") {
     fijar({ microfonoDisponible: false });
-    agregarMensaje("ana", "No tengo acceso al micrófono. Toca los productos en el menú.");
+    agregarMensaje("asistente", fr().sinMicrofono);
     abrirMenu();
   }
 };
 
 export function iniciarEscucha() {
-  if (obtener().estadoAna === "escuchando") {
+  if (obtener().estado === "escuchando") {
     detenerEscucha?.();
     return;
   }
   motor().callar();
-  fijar({ estadoAna: "escuchando", textoParcial: "" });
+  fijar({ estado: "escuchando", textoParcial: "" });
   const fin = () => {
     detenerEscucha = null;
-    fijar((e) => (e.estadoAna === "escuchando" || (e.estadoAna === "pensando" && !enviando) ? { estadoAna: "reposo", textoParcial: "", nivelMic: 0 } : { nivelMic: 0 }));
+    pulso.mic = 0;
+    fijar((e) => (e.estado === "escuchando" || (e.estado === "pensando" && !enviando) ? { estado: "reposo", textoParcial: "" } : {}));
   };
   if (usarGrabacion()) {
     detenerEscucha = escucharGrabando({
-      onNivel: (n) => fijar({ nivelMic: n }),
+      onNivel: (n) => (pulso.mic = n),
       onHablando: () => fijar({ textoParcial: "" }),
-      onProcesando: () => fijar({ estadoAna: "pensando", nivelMic: 0 }),
+      onProcesando: () => fijar({ estado: "pensando" }),
       onFinal: (t) => {
         enviando = true;
         void enviarMensaje(t, "voz").finally(() => (enviando = false));
@@ -289,13 +331,15 @@ export function iniciarEscucha() {
       onFin: fin,
       onError: (err) => {
         if (err === "stt") {
-          fijar({ estadoAna: "reposo" });
-          void decir("No te escuché. ¿Me lo repites?").then(() => abrirMenu());
+          fijar({ estado: "reposo" });
+          void decir(fr().noEscuche).then(() => abrirMenu());
         } else sinMicrofono(err);
       },
     });
     return;
   }
+  // el reconocimiento del navegador no da el volumen: el orbe usa un pulso suave propio
+  pulso.mic = 0.35;
   detenerEscucha = escuchar({
     onParcial: (t) => fijar({ textoParcial: t }),
     onFinal: (t) => void enviarMensaje(t, "voz"),
@@ -303,4 +347,3 @@ export function iniciarEscucha() {
     onError: sinMicrofono,
   });
 }
-let enviando = false;

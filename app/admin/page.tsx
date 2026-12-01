@@ -1,10 +1,8 @@
-import { obtenerResumen } from "@/lib/admin";
 import { PanelAdmin } from "@/components/admin/PanelAdmin";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Inventario · Minimarket Especias" };
+export const metadata = { title: "Kiosko · Pedidos" };
 
-export default async function Admin() {
-  const inicial = await obtenerResumen();
-  return <PanelAdmin inicial={JSON.parse(JSON.stringify(inicial))} />;
+export default function Admin() {
+  return <PanelAdmin />;
 }

@@ -1,26 +1,35 @@
 "use client";
-// Panel de inventario en tiempo real: escucha /api/inventario/stream (SSE) y refresca al instante.
+// Panel de la cuenta que tiene la sesión en este kiosko: sus pedidos, lo vendido hoy y su catálogo.
+// El catálogo y las existencias se administran en el panel de ANA; aquí solo se consultan.
+// Pide la contraseña de la cuenta (modo gestión) y se actualiza solo con cada pedido (SSE).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import type { Resumen } from "@/lib/admin";
-import { formatoDinero, formatoGramos } from "@/lib/dinero";
-import { Cabecera } from "../Marca";
+import { api } from "@/lib/cliente/api";
+import { abrirGestion } from "@/lib/cliente/orquestador";
+import { formatoDinero, formatoTotales } from "@/lib/dinero";
+import { formatoCantidad, reglaDe, unidadCorta } from "@/lib/unidades";
 
-type Datos = Resumen;
+type Vista = "cargando" | "sin_sesion" | "clave" | "panel";
 
-export function PanelAdmin({ inicial }: { inicial: Datos }) {
-  const [d, setD] = useState<Datos>(inicial);
+export function PanelAdmin() {
+  const [vista, setVista] = useState<Vista>("cargando");
+  const [d, setD] = useState<Resumen | null>(null);
   const [conectado, setConectado] = useState(false);
   const [cambiados, setCambiados] = useState<Set<number>>(new Set());
-  const previo = useRef(new Map(inicial.productos.map((p) => [p.id, p.stockGramos])));
+  const previo = useRef(new Map<number, number | null>());
 
   const recargar = useCallback(async () => {
-    const res = await fetch("/api/admin/resumen", { cache: "no-store" });
+    const res = await api("/api/admin/resumen").catch(() => null);
+    if (!res) return;
+    if (res.status === 401) return setVista("sin_sesion");
+    if (res.status === 403) return setVista("clave");
     if (!res.ok) return;
-    const nuevo: Datos = await res.json();
-    const distintos = new Set(nuevo.productos.filter((p) => previo.current.get(p.id) !== p.stockGramos).map((p) => p.id));
-    previo.current = new Map(nuevo.productos.map((p) => [p.id, p.stockGramos]));
+    const nuevo: Resumen = await res.json();
+    const distintos = new Set(nuevo.productos.filter((p) => previo.current.has(p.id) && previo.current.get(p.id) !== p.stockMil).map((p) => p.id));
+    previo.current = new Map(nuevo.productos.map((p) => [p.id, p.stockMil]));
     setD(nuevo);
+    setVista("panel");
     if (distintos.size) {
       setCambiados(distintos);
       setTimeout(() => setCambiados(new Set()), 2200);
@@ -28,156 +37,129 @@ export function PanelAdmin({ inicial }: { inicial: Datos }) {
   }, []);
 
   useEffect(() => {
-    const es = new EventSource("/api/inventario/stream");
+    void recargar();
+  }, [recargar]);
+
+  useEffect(() => {
+    if (vista !== "panel") return;
+    const es = new EventSource("/api/admin/eventos");
     es.addEventListener("hola", () => setConectado(true));
     es.addEventListener("cambio", () => void recargar());
     es.onerror = () => setConectado(false);
     // respaldo por si el SSE se cae (proxies, varios servidores)
-    const t = setInterval(() => void recargar(), 15000);
+    const t = setInterval(() => void recargar(), 20000);
     return () => {
       es.close();
       clearInterval(t);
     };
-  }, [recargar]);
+  }, [vista, recargar]);
 
-  async function reponer(productoId: number, gramos: number) {
-    await fetch("/api/inventario/reponer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ productoId, gramos }) });
-    await recargar();
-  }
+  if (vista === "cargando") return <main className="min-h-screen bg-fondo" />;
+  if (vista === "sin_sesion")
+    return (
+      <Centro>
+        <p className="text-sm text-texto-2">Este kiosko no tiene una sesión abierta.</p>
+        <a href="/" className="mt-4 inline-flex h-11 items-center rounded-xl bg-claro px-5 text-sm font-semibold text-fondo">
+          Ir al kiosko
+        </a>
+      </Centro>
+    );
+  if (vista === "clave" || !d) return <PedirClave alEntrar={recargar} />;
 
-  const bajos = d.productos.filter((p) => p.stockGramos < 500).length;
+  const agotados = d.productos.filter((p) => p.stockMil !== null && p.stockMil < reglaDe(p.unidad).min).length;
 
   return (
-    <main className="min-h-screen bg-crema pb-16 select-text">
-      <Cabecera
-        derecha={
-          <span className={`flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${conectado ? "bg-hoja/10 text-hoja ring-hoja/30" : "bg-white text-tinta-2 ring-arena"}`}>
-            <span className={`h-2 w-2 rounded-full ${conectado ? "animate-pulse bg-hoja" : "bg-tinta-2/40"}`} />
+    <main className="min-h-screen bg-fondo pb-16 text-texto select-text">
+      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-5">
+        <h1 className="text-2xl font-semibold tracking-tight">Pedidos del kiosko</h1>
+        <div className="flex items-center gap-2">
+          <span className="flex items-center gap-2 rounded-full border border-linea px-3 py-1.5 text-xs text-texto-2">
+            <span className={`h-1.5 w-1.5 rounded-full ${conectado ? "bg-claro" : "bg-texto-3"}`} />
             {conectado ? "En vivo" : "Reconectando…"}
           </span>
-        }
-      />
+          <a href="/" className="rounded-full bg-claro px-4 py-1.5 text-sm font-semibold text-fondo">
+            Ir al kiosko
+          </a>
+        </div>
+      </header>
+
       <div className="mx-auto max-w-6xl px-5">
-        <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
-          <h2 className="font-display text-3xl font-semibold">Inventario</h2>
-          <a href="/" className="rounded-full bg-tinta px-4 py-2 text-sm font-semibold text-crema">Ir al kiosko</a>
-        </div>
-
-        <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <Dato titulo="Pedidos hoy" valor={String(d.hoy.pedidos)} />
-          <Dato titulo="Ventas hoy" valor={formatoDinero(d.hoy.ventasCents)} />
+          <Dato titulo="Ventas hoy" valor={formatoTotales(d.hoy.ventas)} />
           <Dato titulo="Productos" valor={String(d.productos.length)} />
-          <Dato titulo="Stock bajo" valor={String(bajos)} alerta={bajos > 0} />
+          <Dato titulo="Agotados" valor={String(agotados)} />
         </div>
+        <p className="mt-3 text-xs text-texto-3">
+          El catálogo, los precios y las existencias se administran en el panel de ANA.
+          {d.sincronizadoEn && ` Última sincronización: ${new Date(d.sincronizadoEn).toLocaleString()}.`}
+          {d.sinDescontar > 0 && ` Hay ventas de ${d.sinDescontar} producto(s) pendientes de descontar en el inventario de ANA; se reintenta solo.`}
+        </p>
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
-          <section className="overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-arena">
+        <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+          <section className="overflow-hidden rounded-2xl border border-linea bg-panel">
             <table className="w-full text-sm">
-              <thead className="bg-crema-2/60 text-left text-[0.65rem] uppercase tracking-widest text-tinta-2">
+              <thead className="border-b border-linea text-left text-[0.62rem] uppercase tracking-[0.18em] text-texto-3">
                 <tr>
-                  <th className="px-4 py-3">Producto</th>
-                  <th className="px-4 py-3 text-right">Precio/kg</th>
-                  <th className="px-4 py-3">Stock</th>
-                  <th className="px-4 py-3 text-right">Reponer</th>
+                  <th className="px-4 py-3 font-semibold">Producto</th>
+                  <th className="px-4 py-3 text-right font-semibold">Precio</th>
+                  <th className="px-4 py-3 text-right font-semibold">Disponible</th>
                 </tr>
               </thead>
               <tbody>
-                {d.productos.map((p) => {
-                  const nivel = Math.min(1, p.stockGramos / 5000);
-                  return (
-                    <motion.tr
-                      key={p.id}
-                      animate={{ backgroundColor: cambiados.has(p.id) ? "#fde8d8" : "#ffffff" }}
-                      transition={{ duration: 0.6 }}
-                      className="border-t border-arena/60"
-                    >
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-3">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={p.imagen} alt="" className="h-9 w-9" />
-                          <div>
-                            <p className="font-semibold">{p.nombre}</p>
-                            <p className="text-xs text-tinta-2">{p.categoria}</p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="tabular px-4 py-2.5 text-right">{formatoDinero(p.precioKg)}</td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="h-2 w-24 overflow-hidden rounded-full bg-crema-2">
-                            <motion.div className={`h-full rounded-full ${p.stockGramos < 500 ? "bg-paprika" : "bg-hoja"}`} animate={{ width: `${nivel * 100}%` }} />
-                          </div>
-                          <motion.span key={p.stockGramos} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className={`tabular font-semibold ${p.stockGramos < 500 ? "text-paprika" : ""}`}>
-                            {formatoGramos(p.stockGramos)}
-                          </motion.span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <div className="inline-flex gap-1">
-                          {[500, 1000].map((g) => (
-                            <button key={g} onClick={() => void reponer(p.id, g)} className="rounded-full bg-crema-2 px-2.5 py-1 text-xs font-semibold hover:bg-arena active:scale-95">
-                              +{formatoGramos(g)}
-                            </button>
-                          ))}
-                        </div>
-                      </td>
-                    </motion.tr>
-                  );
-                })}
+                {d.productos.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className="px-4 py-6 text-center text-texto-3">
+                      Esta cuenta todavía no tiene productos con precio en su inventario de ANA.
+                    </td>
+                  </tr>
+                )}
+                {d.productos.map((p) => (
+                  <motion.tr key={p.id} animate={{ backgroundColor: cambiados.has(p.id) ? "rgba(250,250,250,0.1)" : "rgba(250,250,250,0)" }} transition={{ duration: 0.6 }} className="border-t border-linea/60">
+                    <td className="px-4 py-2.5">
+                      <p className="font-medium">{p.nombre}</p>
+                      {p.categoria && <p className="text-xs text-texto-3">{p.categoria}</p>}
+                    </td>
+                    <td className="tabular whitespace-nowrap px-4 py-2.5 text-right text-texto-2">
+                      {formatoDinero(p.precioCents, p.moneda)} / {unidadCorta(p.unidad)}
+                    </td>
+                    <td className="tabular whitespace-nowrap px-4 py-2.5 text-right font-medium">{p.stockMil === null ? <span className="text-texto-3">sin control</span> : formatoCantidad(p.stockMil, p.unidad)}</td>
+                  </motion.tr>
+                ))}
               </tbody>
             </table>
           </section>
 
           <div className="flex flex-col gap-6">
-            <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-arena">
-              <h3 className="font-display text-xl font-semibold">Últimos pedidos</h3>
-              <ul className="mt-3 divide-y divide-arena/60">
-                <AnimatePresence initial={false}>
-                  {d.pedidos.length === 0 && <li className="py-3 text-sm text-tinta-2">Aún no hay pedidos.</li>}
-                  {d.pedidos.map((p) => (
-                    <motion.li key={p.id} layout initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="py-3">
-                      <div className="flex items-baseline justify-between">
-                        <span className="tabular font-display text-lg font-semibold text-paprika">{p.numero}</span>
-                        <span className="tabular font-bold">{formatoDinero(p.totalCents)}</span>
-                      </div>
-                      <p className="text-xs text-tinta-2">
-                        {new Date(p.creadoEn).toLocaleString("es-VE", { dateStyle: "short", timeStyle: "short" })} · {p.canal} ·{" "}
-                        {p.items.map((i) => `${formatoGramos(i.gramos)} ${i.nombreProducto}`).join(", ")}
-                      </p>
-                    </motion.li>
-                  ))}
-                </AnimatePresence>
-              </ul>
-            </section>
-
-            <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-arena">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-xl font-semibold">Lo que ANA no entendió</h3>
-                {d.noEntendidas.length > 0 && <BotonCopiar texto={d.noEntendidas.map((c) => `${c.texto} -> ${c.respuesta}`).join("\n")} />}
-              </div>
-              <p className="mt-1 text-xs text-tinta-2">Cada frase se agrega a las pruebas (tests/frases.test.ts) para que ANA la entienda la próxima vez.</p>
-              <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto text-sm">
-                {d.noEntendidas.length === 0 && <li className="text-tinta-2">Nada por ahora.</li>}
-                {d.noEntendidas.map((c) => (
-                  <li key={c.id} className="rounded-2xl bg-crema-2/60 px-3 py-2">
-                    <p className="font-semibold">“{c.texto}”</p>
-                    <p className="text-xs text-tinta-2">
-                      {c.motivo === "ambiguo" ? "Varias opciones" : "No entendió"} · {new Date(c.creadoEn).toLocaleString("es-VE", { dateStyle: "short", timeStyle: "short" })}
+            <section className="rounded-2xl border border-linea bg-panel p-4">
+              <h2 className="text-base font-semibold">Últimos pedidos</h2>
+              <ul className="mt-2 divide-y divide-linea/60">
+                {d.pedidos.length === 0 && <li className="py-3 text-sm text-texto-3">Aún no hay pedidos.</li>}
+                {d.pedidos.map((p) => (
+                  <li key={p.id} className="py-3">
+                    <div className="flex items-baseline justify-between">
+                      <span className="tabular font-semibold">{p.numero}</span>
+                      <span className="tabular font-semibold">{formatoTotales(p.totales)}</span>
+                    </div>
+                    <p className="text-xs text-texto-3">
+                      {new Date(p.creadoEn).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })} · {p.canal} · {p.items.map((i) => `${formatoCantidad(i.cantidad, i.unidad)} ${i.nombre}`).join(", ")}
                     </p>
                   </li>
                 ))}
               </ul>
             </section>
 
-            <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-arena">
-              <h3 className="font-display text-xl font-semibold">Movimientos</h3>
-              <ul className="mt-3 max-h-96 space-y-1.5 overflow-y-auto text-sm">
-                {d.movimientos.map((m) => (
-                  <li key={m.id} className="flex items-center justify-between gap-2">
-                    <span className="truncate">
-                      <b className={m.gramos < 0 ? "text-paprika" : "text-hoja"}>{m.gramos > 0 ? "+" : "−"}{formatoGramos(Math.abs(m.gramos))}</b> {m.producto}
-                    </span>
-                    <span className="tabular shrink-0 text-xs text-tinta-2">queda {formatoGramos(m.stockResultante)}</span>
+            <section className="rounded-2xl border border-linea bg-panel p-4">
+              <h2 className="text-base font-semibold">Lo que el asistente no entendió</h2>
+              <p className="mt-1 text-xs text-texto-3">Frases de clientes que terminaron abriendo el menú. Sirven para completar nombres y descripciones en el inventario.</p>
+              <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto text-sm">
+                {d.noEntendidas.length === 0 && <li className="text-texto-3">Nada por ahora.</li>}
+                {d.noEntendidas.map((c) => (
+                  <li key={c.id} className="rounded-xl border border-linea px-3 py-2">
+                    <p className="font-medium">“{c.texto}”</p>
+                    <p className="text-xs text-texto-3">
+                      {c.motivo === "ambiguo" ? "Varias opciones" : "No entendió"} · {new Date(c.creadoEn).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                    </p>
                   </li>
                 ))}
               </ul>
@@ -189,29 +171,57 @@ export function PanelAdmin({ inicial }: { inicial: Datos }) {
   );
 }
 
-function Dato({ titulo, valor, alerta }: { titulo: string; valor: string; alerta?: boolean }) {
+function Centro({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-arena">
-      <p className="text-[0.65rem] font-semibold uppercase tracking-widest text-tinta-2">{titulo}</p>
-      <p className={`tabular mt-1 font-display text-3xl font-semibold ${alerta ? "text-paprika" : ""}`}>{valor}</p>
-    </div>
+    <main className="grid min-h-screen place-items-center bg-fondo px-6 text-texto">
+      <div className="w-full max-w-sm text-center">{children}</div>
+    </main>
   );
 }
 
-/** Copia la lista de frases no entendidas para pegarla en el chat y convertirla en pruebas. */
-function BotonCopiar({ texto }: { texto: string }) {
-  const [ok, setOk] = useState(false);
+function PedirClave({ alEntrar }: { alEntrar: () => Promise<void> }) {
+  const [clave, setClave] = useState("");
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
   return (
-    <button
-      onClick={() => {
-        void navigator.clipboard?.writeText(texto).then(() => {
-          setOk(true);
-          setTimeout(() => setOk(false), 1500);
-        });
-      }}
-      className="shrink-0 rounded-full bg-crema-2 px-3 py-1 text-xs font-semibold ring-1 ring-arena"
-    >
-      {ok ? "Copiado" : "Copiar lista"}
-    </button>
+    <Centro>
+      <form
+        className="flex flex-col gap-3 text-left select-text"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (ocupado) return;
+          setOcupado(true);
+          const fallo = await abrirGestion(clave);
+          setClave("");
+          if (fallo) setAviso(fallo);
+          else await alEntrar();
+          setOcupado(false);
+        }}
+      >
+        <h1 className="text-xl font-semibold">Pedidos del kiosko</h1>
+        <label className="flex flex-col gap-1.5 text-sm text-texto-2">
+          Contraseña de la cuenta
+          <input type="password" required autoFocus autoComplete="current-password" value={clave} onChange={(e) => setClave(e.target.value)} className="h-12 rounded-xl border border-linea bg-panel px-4 text-base text-texto outline-none focus:border-texto-2" />
+        </label>
+        <p role="alert" className={`min-h-5 text-sm text-aviso ${aviso ? "" : "invisible"}`}>
+          {aviso ?? "."}
+        </p>
+        <button type="submit" disabled={ocupado} className="h-12 rounded-xl bg-claro text-sm font-semibold text-fondo disabled:opacity-50">
+          {ocupado ? "Comprobando…" : "Continuar"}
+        </button>
+        <a href="/" className="mt-1 text-center text-sm text-texto-2">
+          Volver al kiosko
+        </a>
+      </form>
+    </Centro>
+  );
+}
+
+function Dato({ titulo, valor }: { titulo: string; valor: string }) {
+  return (
+    <div className="rounded-2xl border border-linea bg-panel p-4">
+      <p className="text-[0.62rem] font-semibold uppercase tracking-[0.2em] text-texto-3">{titulo}</p>
+      <p className="tabular mt-1 text-2xl font-semibold tracking-tight">{valor}</p>
+    </div>
   );
 }

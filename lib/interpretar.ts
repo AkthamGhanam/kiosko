@@ -1,18 +1,35 @@
 // Parser local de pedidos en español: funciona sin IA y también sirve de red de seguridad.
-// "120 gr de avena, 100 de dandy y otros 100 de maní salado" ->
-//   [{texto:"avena", gramos:120}, {texto:"dandy", gramos:100}, {texto:"mani salado", gramos:100}]
+// No sabe nada de un catálogo concreto: solo separa cantidades y nombres.
+// "120 gr de avena, 2 cafés y un pan" ->
+//   [{texto:"avena", valor:120, unidad:"g"}, {texto:"cafes", valor:2, unidad:null}, {texto:"pan", valor:1, unidad:null, articulo:true}]
+// Pasar cada cantidad a la unidad en que se vende el producto es trabajo de lib/unidades.ts.
 import { normalizar, quitarMuletillas } from "./texto";
-import { MIN_GRAMOS } from "./config";
+import type { UnidadDicha } from "./unidades";
 
-export type LineaInterpretada = { texto: string; gramos: number };
+export type LineaInterpretada = {
+  texto: string;
+  valor: number;
+  /** unidad que dijo el cliente; null si solo dijo el número */
+  unidad: UnidadDicha;
+  /** la cantidad salió de "un/una": vale 1 en lo que se vende por unidades, pero al peso no dice cuánto */
+  articulo?: boolean;
+  /** "un poquito de...": lo mínimo que se vende */
+  minimo?: boolean;
+};
 
-const UNIDADES: Record<string, number> = {
-  g: 1, gr: 1, grs: 1, gramo: 1, gramos: 1, grm: 1, glamo: 1, glamos: 1, gamo: 1, gamos: 1, gl: 1,
-  k: 1000, kg: 1000, kgs: 1000, kilo: 1000, kilos: 1000, kilogramo: 1000, kilogramos: 1000,
+const UNIDADES: Record<string, [Exclude<UnidadDicha, null>, number]> = {
+  g: ["g", 1], gr: ["g", 1], grs: ["g", 1], gramo: ["g", 1], gramos: ["g", 1], grm: ["g", 1], glamo: ["g", 1], glamos: ["g", 1], gamo: ["g", 1], gamos: ["g", 1], gl: ["g", 1],
+  k: ["kg", 1], kg: ["kg", 1], kgs: ["kg", 1], kilo: ["kg", 1], kilos: ["kg", 1], kilogramo: ["kg", 1], kilogramos: ["kg", 1],
+  lb: ["lb", 1], lbs: ["lb", 1], libra: ["lb", 1], libras: ["lb", 1],
+  l: ["l", 1], lt: ["l", 1], lts: ["l", 1], litro: ["l", 1], litros: ["l", 1],
+  ml: ["ml", 1], mililitro: ["ml", 1], mililitros: ["ml", 1],
+  unidad: ["u", 1], unidades: ["u", 1], und: ["u", 1], unds: ["u", 1], uds: ["u", 1],
+  docena: ["u", 12], docenas: ["u", 12],
 };
 
 const NUMEROS: Record<string, number> = {
   un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10,
+  once: 11, doce: 12, trece: 13, catorce: 14, quince: 15,
   veinte: 20, veinticinco: 25, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90,
   tes: 3, cuato: 4, cuatlo: 4, teinta: 30, tleinta: 30, cuaenta: 40, cualenta: 40, cincuena: 50,
   cien: 100, ciento: 100, tescientos: 300, tecientos: 300, trecientos: 300, tlescientos: 300, cuatocientos: 400, cuatlocientos: 400, ochocienos: 800, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400,
@@ -20,41 +37,58 @@ const NUMEROS: Record<string, number> = {
 };
 
 const CONECTORES = new Set(["y", "e", "otros", "otro", "otras", "otra", "tambien", "ademas", "mas", "de", "del", "a", "ponme", "dame", "con"]);
+const POCO = new Set(["poquito", "poquitico", "poco", "pizca", "toque", "chin"]);
+const esMedio = (t: string | undefined) => t === "medio" || t === "media";
 
 type Token = { t: string; i: number };
+type Cantidad = { valor: number; unidad: UnidadDicha; usados: number; articulo?: boolean; minimo?: boolean };
 
 function tokenizar(texto: string): string[] {
   return quitarMuletillas(texto)
     .replace(/(\d),(\d)/g, "$1.$2") // 1,5 kilos
-    .replace(/(\d)(kg|kgs|kilos?|grs?|gramos?|glamos?|gamos?|g)\b/g, "$1 $2") // 120gr -> 120 gr
+    .replace(/(\d)(kg|kgs|kilos?|grs?|gramos?|glamos?|gamos?|g|ml|lts?|litros?|lbs?)\b/g, "$1 $2") // 120gr -> 120 gr
     .replace(/[,;]/g, " , ")
     .replace(/\.(\s|$)/g, " , ")
     .split(/\s+/)
     .filter(Boolean);
 }
 
-/** Intenta leer una cantidad desde la posición i. Devuelve gramos y cuántos tokens consumió. */
-function leerCantidad(tk: string[], i: number): { gramos: number; usados: number } | null {
+/** Intenta leer una cantidad desde la posición i. Devuelve el valor, la unidad dicha y cuántos tokens consumió. */
+function leerCantidad(tk: string[], i: number): Cantidad | null {
   let j = i;
   let valor: number | null = null;
-  let esFraccionKilo = false;
 
   // "un poquito de canela", "una pizca de clavo": lo mínimo que se vende
-  const POCO = new Set(["poquito", "poquitico", "poco", "pizca", "toque", "chin"]);
-  if ((tk[j] === "un" || tk[j] === "una") && POCO.has(tk[j + 1]) && tk[j + 2] !== "mas") return { gramos: MIN_GRAMOS, usados: 2 };
-  if (POCO.has(tk[j]) && (tk[j + 1] === "de" || tk[j + 1] === "e")) return { gramos: MIN_GRAMOS, usados: 1 };
-  if ((tk[j] === "kilo" || tk[j] === "kg") && tk[j + 1] === "y" && (tk[j + 2] === "medio" || tk[j + 2] === "media")) {
-    return { gramos: 1500, usados: 3 }; // "kilo y medio"
+  if ((tk[j] === "un" || tk[j] === "una") && POCO.has(tk[j + 1]) && tk[j + 2] !== "mas") return { valor: 0, unidad: null, usados: 2, minimo: true };
+  if (POCO.has(tk[j]) && (tk[j + 1] === "de" || tk[j + 1] === "e")) return { valor: 0, unidad: null, usados: 1, minimo: true };
+  // "kilo y medio", "litro y medio"
+  if (UNIDADES[tk[j]] && ["kg", "l"].includes(UNIDADES[tk[j]][0]) && tk[j + 1] === "y" && esMedio(tk[j + 2])) return { valor: 1.5, unidad: UNIDADES[tk[j]][0], usados: 3 };
+  // "media docena"
+  if (esMedio(tk[j]) && UNIDADES[tk[j + 1]]?.[1] === 12) return { valor: 6, unidad: "u", usados: 2 };
+
+  // fracciones de kilo o de litro: "medio kilo", "medio de maní", "un cuarto", "medio litro"
+  let fraccion: number | null = null;
+  if (esMedio(tk[j])) {
+    fraccion = 0.5;
+    j++;
+  } else if ((tk[j] === "un" || tk[j] === "1") && tk[j + 1] === "cuarto") {
+    fraccion = 0.25;
+    j += 2;
+  } else if (tk[j] === "cuarto") {
+    fraccion = 0.25;
+    j++;
   }
+  if (fraccion !== null) {
+    if (tk[j] === "de" && UNIDADES[tk[j + 1]]) j++;
+    const u = UNIDADES[tk[j]]?.[0];
+    if (u) j++;
+    return { valor: fraccion, unidad: u === "l" || u === "lb" ? u : "kg", usados: j - i };
+  }
+
+  let articulo = false;
   if (/^\d+(\.\d+)?$/.test(tk[j])) {
     valor = parseFloat(tk[j]);
     j++;
-  } else if (tk[j] === "medio" || tk[j] === "media") {
-    valor = 500; esFraccionKilo = true; j++;
-  } else if ((tk[j] === "un" || tk[j] === "1") && tk[j + 1] === "cuarto") {
-    valor = 250; esFraccionKilo = true; j += 2;
-  } else if (tk[j] === "cuarto") {
-    valor = 250; esFraccionKilo = true; j++;
   } else if (tk[j] in NUMEROS) {
     // secuencias tipo "ciento cincuenta", "setenta y cinco"
     let suma = 0;
@@ -63,39 +97,34 @@ function leerCantidad(tk: string[], i: number): { gramos: number; usados: number
       if (tk[k] !== "y") suma += NUMEROS[tk[k]];
       k++;
     }
-    // "un" solo, seguido de algo que no es unidad, no es cantidad ("un poco")
-    if ((tk[j] === "un" || tk[j] === "una") && !(tk[k] in UNIDADES)) return null;
+    // "un café", "una torta": artículo que vale 1 solo en lo que se vende por unidades
+    articulo = (tk[j] === "un" || tk[j] === "una") && k === j + 1 && !UNIDADES[tk[k]];
     valor = suma;
     j = k;
   }
   if (valor === null || valor <= 0) return null;
 
-  if (esFraccionKilo) {
-    if (tk[j] === "de" && tk[j + 1] in UNIDADES) j += 2;
-    else if (tk[j] in UNIDADES) j++;
-    return { gramos: valor, usados: j - i };
-  }
-
-  let gramos = valor;
-  if (tk[j] in UNIDADES) {
-    gramos = valor * UNIDADES[tk[j]];
+  let unidad: UnidadDicha = null;
+  if (UNIDADES[tk[j]]) {
+    const [u, factor] = UNIDADES[tk[j]];
+    unidad = u;
+    valor *= factor;
     j++;
-    if (UNIDADES[tk[j - 1]] === 1000 && tk[j] === "y" && (tk[j + 1] === "medio" || tk[j + 1] === "media")) {
-      gramos += 500;
+    if ((u === "kg" || u === "l") && tk[j] === "y" && esMedio(tk[j + 1])) {
+      valor += 0.5; // "2 kilos y medio"
       j += 2;
     }
   }
-  // Sin unidad se asume gramos ("100 de dandy")
-  return { gramos: Math.round(gramos), usados: j - i };
+  return { valor, unidad, usados: j - i, ...(articulo ? { articulo } : {}) };
 }
 
 export function interpretarPedido(texto: string): LineaInterpretada[] {
   const tk = tokenizar(texto);
-  const cantidades: { pos: number; fin: number; gramos: number }[] = [];
+  const cantidades: (Cantidad & { pos: number; fin: number })[] = [];
   for (let i = 0; i < tk.length; i++) {
     const c = leerCantidad(tk, i);
     if (c) {
-      cantidades.push({ pos: i, fin: i + c.usados, gramos: c.gramos });
+      cantidades.push({ ...c, pos: i, fin: i + c.usados });
       i += c.usados - 1;
     }
   }
@@ -110,10 +139,13 @@ export function interpretarPedido(texto: string): LineaInterpretada[] {
     while (frase.length && CONECTORES.has(frase[0].t)) frase.shift();
     while (frase.length && CONECTORES.has(frase[frase.length - 1].t)) frase.pop();
     const textoProducto = frase.map((x) => x.t).join(" ").trim();
-    if (textoProducto) lineas.push({ texto: textoProducto, gramos: c.gramos });
+    if (textoProducto) lineas.push({ texto: textoProducto, valor: c.valor, unidad: c.unidad, ...(c.articulo ? { articulo: true } : {}), ...(c.minimo ? { minimo: true } : {}) });
   });
   return lineas;
 }
+
+/** Líneas con una cantidad de verdad (no las que salen de "un/una", que pueden ser cualquier frase). */
+export const lineasFirmes = (texto: string) => interpretarPedido(texto).filter((l) => !l.articulo);
 
 export type Intencion = "confirmar" | "cancelar" | "quitar" | "precio" | "catalogo" | "carrito" | "saludo" | "pedido" | "otro";
 
@@ -132,7 +164,7 @@ const RX = {
 
 export function detectarIntencion(texto: string, esperandoConfirmacion: boolean): Intencion {
   const n = normalizar(texto);
-  const lineas = interpretarPedido(texto);
+  const lineas = lineasFirmes(texto);
   if (RX.cancelar.test(n)) return "cancelar";
   if (RX.quitar.test(n)) return "quitar";
   if (lineas.length) return "pedido";
@@ -149,13 +181,13 @@ export function productoMencionado(texto: string): string {
   return normalizar(texto)
     .replace(RX.quitar, " ")
     .replace(RX.precio, " ")
-    .replace(/\b(hola|ana|por favor|porfa|el kilo|kilo|de|del|la|el|los|las|me|mi|pedido|carrito|esta|estan|sale|salen|tienes|tiene|hay)\b/g, " ")
+    .replace(/\b(hola|por favor|porfa|el kilo|kilo|la unidad|cada uno|cada una|de|del|la|el|los|las|me|mi|pedido|carrito|esta|estan|sale|salen|tienes|tiene|hay)\b/g, " ")
     .replace(/[,?.!]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-/** "sí", "dale", "agrégalos", "ponme todo"... para aceptar una sugerencia de ANA. */
+/** "sí", "dale", "agrégalos", "ponme todo"... para aceptar una recomendación del asistente. */
 export function aceptaSugerencia(texto: string): boolean {
   const n = normalizar(texto);
   if (/\b(no|nada|despues|luego)\b/.test(n) && !/\bno se\b/.test(n)) return false;
@@ -164,17 +196,17 @@ export function aceptaSugerencia(texto: string): boolean {
 
 /**
  * Cantidad dicha sin producto: "agrégale 1 kg más", "es 1,8 kg", "dame 50", "kilo".
- * Devuelve los gramos de la primera cantidad, o null si no hay ninguna.
+ * Devuelve la primera cantidad, o null si no hay ninguna.
  */
-export function cantidadSuelta(texto: string): number | null {
+export function cantidadSuelta(texto: string): { valor: number; unidad: UnidadDicha; minimo?: boolean } | null {
   const tk = tokenizar(texto);
   for (let i = 0; i < tk.length; i++) {
     const c = leerCantidad(tk, i);
-    if (c) return c.gramos;
+    if (c && !c.articulo) return { valor: c.valor, unidad: c.unidad, ...(c.minimo ? { minimo: true } : {}) };
   }
-  // "kilo" o "un kilo" solo (respuesta a "¿cuántos gramos?")
-  const resto = tk.filter((t) => t !== "," && !["dame", "ponme", "un", "uno", "el", "ana"].includes(t));
-  if (resto.length === 1 && (resto[0] === "kilo" || resto[0] === "kg")) return 1000;
+  // "kilo" o "un kilo" solo (respuesta a "¿cuánto?")
+  const resto = tk.filter((t) => t !== "," && !["dame", "ponme", "un", "uno", "una", "el", "la"].includes(t));
+  if (resto.length === 1 && UNIDADES[resto[0]]) return { valor: UNIDADES[resto[0]][1], unidad: UNIDADES[resto[0]][0] };
   return null;
 }
 

@@ -1,19 +1,27 @@
 "use client";
 // Estado global mínimo del kiosko (sin dependencias): useSyncExternalStore.
 import { useSyncExternalStore } from "react";
-import type { AnimAna, EstadoAna, FacturaCliente, Fase, Mensaje, ProductoCliente } from "./tipos";
+import { PERFIL_NEUTRO } from "../ana/perfil";
+import type { EstadoAsistente, FacturaCliente, Fase, ItemCarrito, Mensaje, Pantalla, Perfil, ProductoCliente } from "./tipos";
 
 export type EstadoKiosko = {
+  pantalla: Pantalla;
+  /** cuenta con la sesión abierta en este kiosko */
+  correo: string;
+  /** cómo es y cómo habla el asistente de esa cuenta, y qué sabe de su empresa */
+  perfil: Perfil;
+  productos: ProductoCliente[];
+  /** false: no se pudo hablar con ANA y se usa la última copia de los datos */
+  conectado: boolean;
+  sinInventario: boolean;
+  /** el cliente ya tocó la pantalla (los navegadores exigen un toque para sonar y escuchar) */
+  iniciado: boolean;
   fase: Fase;
-  estadoAna: EstadoAna;
-  animAna: AnimAna;
-  avatarListo: boolean;
-  progresoCarga: number;
+  estado: EstadoAsistente;
   mensajes: Mensaje[];
-  carrito: { productoId: number; gramos: number }[];
+  carrito: ItemCarrito[];
   esperandoConfirmacion: boolean;
   factura: FacturaCliente | null;
-  productos: ProductoCliente[];
   /** id del último producto agregado (para animarlo) */
   ultimoAgregado: number | null;
   textoParcial: string; // lo que el micrófono va entendiendo
@@ -23,32 +31,39 @@ export type EstadoKiosko = {
   proveedor: string;
   menuAbierto: boolean;
   categoriaMenu: string | null;
-  sugerencia: { productoId: number; gramos: number }[];
-  /** 0..1, volumen del micrófono mientras escucha */
-  nivelMic: number;
+  sugerencia: ItemCarrito[];
+  gestionAbierta: boolean;
+};
+
+/** Lo que pertenece a la conversación en curso: se borra en cada pedido nuevo y al cambiar de cuenta. */
+const conversacion = {
+  fase: "pedido" as Fase,
+  estado: "reposo" as EstadoAsistente,
+  mensajes: [] as Mensaje[],
+  carrito: [] as ItemCarrito[],
+  esperandoConfirmacion: false,
+  factura: null as FacturaCliente | null,
+  ultimoAgregado: null as number | null,
+  textoParcial: "",
+  carritoAbierto: false,
+  menuAbierto: false,
+  categoriaMenu: null as string | null,
+  sugerencia: [] as ItemCarrito[],
 };
 
 const inicial: EstadoKiosko = {
-  fase: "pedido",
-  estadoAna: "reposo",
-  animAna: "fuera",
-  avatarListo: false,
-  progresoCarga: 0,
-  mensajes: [],
-  carrito: [],
-  esperandoConfirmacion: false,
-  factura: null,
+  pantalla: "cargando",
+  correo: "",
+  perfil: PERFIL_NEUTRO,
   productos: [],
-  ultimoAgregado: null,
-  textoParcial: "",
-  carritoAbierto: false,
+  conectado: true,
+  sinInventario: false,
+  iniciado: false,
   vozDisponible: true,
   microfonoDisponible: false,
   proveedor: "",
-  menuAbierto: false,
-  categoriaMenu: null,
-  sugerencia: [],
-  nivelMic: 0,
+  gestionAbierta: false,
+  ...conversacion,
 };
 
 let estado = inicial;
@@ -62,6 +77,14 @@ export function fijar(parcial: Partial<EstadoKiosko> | ((e: EstadoKiosko) => Par
   const cambio = typeof parcial === "function" ? parcial(estado) : parcial;
   estado = { ...estado, ...cambio };
   oyentes.forEach((o) => o());
+}
+
+/** Deja la conversación como al principio (pedido nuevo). */
+export const conversacionVacia = () => ({ ...conversacion, mensajes: [], carrito: [], sugerencia: [] });
+
+/** Olvida todo lo de la cuenta anterior: otra cuenta empieza de cero en este kiosko. */
+export function olvidarCuenta(pantalla: Pantalla) {
+  fijar({ ...inicial, ...conversacionVacia(), pantalla });
 }
 
 function suscribir(o: () => void) {

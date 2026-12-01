@@ -1,159 +1,192 @@
-// Lógica de pedidos e inventario. Precios, totales y stock salen SIEMPRE de la base de datos.
-import type { PrismaClient, Producto } from "@prisma/client";
+// Lógica de pedidos e inventario. Precios, totales y existencias salen SIEMPRE de la base de datos,
+// y siempre dentro de la cuenta de la sesión: ninguna función acepta productos de otra cuenta.
+import { Prisma, type PrismaClient, type Producto as FilaProducto } from "@prisma/client";
 import { prisma } from "./db";
-import { subtotalCents, totalCents } from "./dinero";
-import { avisarCambioInventario } from "./eventos";
+import { subtotalCents, totales, type Total } from "./dinero";
+import { avisarCambio } from "./eventos";
+import { cantidadValida } from "./unidades";
 import type { Canal, ItemCarrito } from "./esquemas";
+
+/** Producto del catálogo de una cuenta, con números normales (la base los guarda como Float). */
+export type ProductoKiosko = {
+  id: number;
+  idAna: string;
+  nombre: string;
+  categoria: string;
+  descripcion: string;
+  unidad: string;
+  moneda: string;
+  precioCents: number;
+  /** null: sin control de existencias (siempre disponible). */
+  stockMil: number | null;
+};
+
+export const aProducto = (f: FilaProducto): ProductoKiosko => ({
+  id: f.id,
+  idAna: f.idAna,
+  nombre: f.nombre,
+  categoria: f.categoria,
+  descripcion: f.descripcion,
+  unidad: f.unidad,
+  moneda: f.moneda,
+  precioCents: Math.round(f.precioCents),
+  stockMil: f.stockMil === null ? null : Math.round(f.stockMil),
+});
+
+/** ¿Alcanzan las existencias para `mil`? Sin control de existencias siempre alcanza. */
+export const alcanza = (p: { stockMil: number | null }, mil: number) => p.stockMil === null || p.stockMil >= mil;
 
 export type LineaCotizada = {
   productoId: number;
-  slug: string;
   nombre: string;
-  imagen: string;
-  gramos: number;
-  precioKg: number;
+  unidad: string;
+  moneda: string;
+  cantidad: number;
+  precioCents: number;
   subtotalCents: number;
-  stockGramos: number;
+  stockMil: number | null;
   alcanza: boolean;
 };
 
 export type Cotizacion = {
   lineas: LineaCotizada[];
-  totalCents: number;
-  /** ids que no existen o están inactivos */
+  totales: Total[];
+  /** ids que no existen en el catálogo de la cuenta */
   desconocidos: number[];
 };
 
-/** Junta líneas repetidas del mismo producto sumando gramos. */
+/** Junta líneas repetidas del mismo producto sumando cantidades. */
 export function unificar(items: ItemCarrito[]): ItemCarrito[] {
   const m = new Map<number, number>();
-  for (const it of items) m.set(it.productoId, (m.get(it.productoId) ?? 0) + it.gramos);
-  return [...m.entries()].map(([productoId, gramos]) => ({ productoId, gramos }));
+  for (const it of items) m.set(it.productoId, (m.get(it.productoId) ?? 0) + it.cantidad);
+  return [...m.entries()].map(([productoId, cantidad]) => ({ productoId, cantidad }));
 }
 
-export function cotizarCon(items: ItemCarrito[], productos: Producto[]): Cotizacion {
+export function cotizarCon(items: ItemCarrito[], productos: ProductoKiosko[]): Cotizacion {
   const porId = new Map(productos.map((p) => [p.id, p]));
   const lineas: LineaCotizada[] = [];
   const desconocidos: number[] = [];
   for (const it of unificar(items)) {
     const p = porId.get(it.productoId);
-    if (!p || !p.activo) {
+    if (!p) {
       desconocidos.push(it.productoId);
       continue;
     }
     lineas.push({
       productoId: p.id,
-      slug: p.slug,
       nombre: p.nombre,
-      imagen: p.imagen,
-      gramos: it.gramos,
-      precioKg: p.precioKg,
-      subtotalCents: subtotalCents(it.gramos, p.precioKg),
-      stockGramos: p.stockGramos,
-      alcanza: p.stockGramos >= it.gramos,
+      unidad: p.unidad,
+      moneda: p.moneda,
+      cantidad: it.cantidad,
+      precioCents: p.precioCents,
+      subtotalCents: subtotalCents(it.cantidad, p.precioCents),
+      stockMil: p.stockMil,
+      alcanza: alcanza(p, it.cantidad),
     });
   }
-  return { lineas, totalCents: totalCents(lineas), desconocidos };
+  return { lineas, totales: totales(lineas), desconocidos };
 }
 
-export async function cotizar(items: ItemCarrito[], db: PrismaClient = prisma): Promise<Cotizacion> {
-  const ids = [...new Set(items.map((i) => i.productoId))];
-  const productos = ids.length ? await db.producto.findMany({ where: { id: { in: ids } } }) : [];
-  return cotizarCon(items, productos);
+export async function listarProductos(cuenta: string, db: PrismaClient = prisma): Promise<ProductoKiosko[]> {
+  const filas = await db.producto.findMany({ where: { cuenta, activo: true }, orderBy: [{ categoria: "asc" }, { nombre: "asc" }] });
+  return filas.map(aProducto);
 }
 
-export type LineaRechazada = { productoId: number; nombre: string; pedidos: number; disponibles: number; motivo: "stock" | "no_existe" };
+export async function cotizar(cuenta: string, items: ItemCarrito[], db: PrismaClient = prisma): Promise<Cotizacion> {
+  return cotizarCon(items, await listarProductos(cuenta, db));
+}
+
+export type LineaRechazada = { productoId: number; nombre: string; unidad: string; pedidos: number; disponibles: number; motivo: "stock" | "no_existe" | "cantidad" };
 
 export type Factura = {
   pedidoId: number;
   numero: string;
   fecha: string; // ISO
   canal: Canal;
-  lineas: { nombre: string; gramos: number; precioKg: number; subtotalCents: number }[];
-  totalCents: number;
+  lineas: { nombre: string; unidad: string; moneda: string; cantidad: number; precioCents: number; subtotalCents: number }[];
+  totales: Total[];
 };
 
-export type ResultadoConfirmacion =
-  | { ok: true; factura: Factura; rechazadas: LineaRechazada[] }
-  | { ok: false; rechazadas: LineaRechazada[] };
+export type ResultadoConfirmacion = { ok: true; factura: Factura; rechazadas: LineaRechazada[] } | { ok: false; rechazadas: LineaRechazada[] };
 
-export const numeroOrden = (id: number) => `A-${String(id).padStart(4, "0")}`;
+export const numeroOrden = (n: number) => `A-${String(n).padStart(4, "0")}`;
 
 /**
  * Confirma el pedido en UNA transacción:
- * cada línea descuenta stock con un UPDATE condicional (stock >= gramos), así dos
- * kioskos a la vez nunca dejan el stock negativo. La línea que no alcanza se rechaza
+ * cada línea descuenta existencias con un UPDATE condicional (stock >= cantidad), así dos
+ * kioskos de la misma cuenta a la vez nunca las dejan en negativo. La línea que no alcanza se rechaza
  * y el resto sigue. Si no queda ninguna línea, no se crea el pedido.
+ * Lo vendido queda anotado como pendiente para descontarlo después en el inventario de ANA.
  */
-export async function confirmarPedido(items: ItemCarrito[], canal: Canal, db: PrismaClient = prisma): Promise<ResultadoConfirmacion> {
+export async function confirmarPedido(cuenta: string, items: ItemCarrito[], canal: Canal, db: PrismaClient = prisma): Promise<ResultadoConfirmacion> {
   const unificados = unificar(items);
-  const resultado = await db.$transaction(async (tx) => {
-    const rechazadas: LineaRechazada[] = [];
-    const aceptadas: { p: Producto; gramos: number; stockResultante: number }[] = [];
+  const intento = () =>
+    db.$transaction(async (tx) => {
+      const rechazadas: LineaRechazada[] = [];
+      const aceptadas: { p: ProductoKiosko; cantidad: number }[] = [];
 
-    for (const it of unificados) {
-      const p = await tx.producto.findUnique({ where: { id: it.productoId } });
-      if (!p || !p.activo) {
-        rechazadas.push({ productoId: it.productoId, nombre: p?.nombre ?? "Producto", pedidos: it.gramos, disponibles: 0, motivo: "no_existe" });
-        continue;
+      for (const it of unificados) {
+        const fila = await tx.producto.findFirst({ where: { id: it.productoId, cuenta, activo: true } });
+        if (!fila) {
+          rechazadas.push({ productoId: it.productoId, nombre: "Producto", unidad: "", pedidos: it.cantidad, disponibles: 0, motivo: "no_existe" });
+          continue;
+        }
+        const p = aProducto(fila);
+        if (!cantidadValida(it.cantidad, p.unidad)) {
+          rechazadas.push({ productoId: p.id, nombre: p.nombre, unidad: p.unidad, pedidos: it.cantidad, disponibles: p.stockMil ?? 0, motivo: "cantidad" });
+          continue;
+        }
+        if (p.stockMil !== null) {
+          const upd = await tx.producto.updateMany({
+            where: { id: p.id, cuenta, stockMil: { gte: it.cantidad } },
+            data: { stockMil: { decrement: it.cantidad }, pendienteMil: { increment: it.cantidad } },
+          });
+          if (upd.count === 0) {
+            const actual = await tx.producto.findFirst({ where: { id: p.id, cuenta } });
+            rechazadas.push({ productoId: p.id, nombre: p.nombre, unidad: p.unidad, pedidos: it.cantidad, disponibles: Math.round(actual?.stockMil ?? 0), motivo: "stock" });
+            continue;
+          }
+        }
+        aceptadas.push({ p, cantidad: it.cantidad });
       }
-      const upd = await tx.producto.updateMany({
-        where: { id: p.id, stockGramos: { gte: it.gramos } },
-        data: { stockGramos: { decrement: it.gramos } },
+
+      if (!aceptadas.length) return { ok: false as const, rechazadas };
+
+      const lineas = aceptadas.map(({ p, cantidad }) => ({
+        productoId: p.id,
+        nombreProducto: p.nombre,
+        unidad: p.unidad,
+        moneda: p.moneda,
+        cantidadMil: cantidad,
+        precioCents: p.precioCents,
+        subtotalCents: subtotalCents(cantidad, p.precioCents),
+      }));
+      const ts = totales(lineas);
+      const ultimo = await tx.pedido.aggregate({ where: { cuenta }, _max: { numero: true } });
+      const pedido = await tx.pedido.create({
+        data: { cuenta, numero: (ultimo._max.numero ?? 0) + 1, canal, totales: JSON.stringify(ts), items: { create: lineas } },
       });
-      if (upd.count === 0) {
-        const actual = await tx.producto.findUnique({ where: { id: p.id } });
-        rechazadas.push({ productoId: p.id, nombre: p.nombre, pedidos: it.gramos, disponibles: actual?.stockGramos ?? 0, motivo: "stock" });
-        continue;
-      }
-      aceptadas.push({ p, gramos: it.gramos, stockResultante: p.stockGramos - it.gramos });
-    }
-
-    if (!aceptadas.length) return { ok: false as const, rechazadas };
-
-    const lineas = aceptadas.map(({ p, gramos }) => ({
-      productoId: p.id,
-      nombreProducto: p.nombre,
-      gramos,
-      precioKg: p.precioKg,
-      subtotalCents: subtotalCents(gramos, p.precioKg),
-    }));
-    const pedido = await tx.pedido.create({
-      data: { canal, totalCents: totalCents(lineas), items: { create: lineas } },
+      const factura: Factura = {
+        pedidoId: pedido.id,
+        numero: numeroOrden(pedido.numero),
+        fecha: pedido.creadoEn.toISOString(),
+        canal,
+        lineas: lineas.map((l) => ({ nombre: l.nombreProducto, unidad: l.unidad, moneda: l.moneda, cantidad: l.cantidadMil, precioCents: l.precioCents, subtotalCents: l.subtotalCents })),
+        totales: ts,
+      };
+      return { ok: true as const, factura, rechazadas };
     });
-    for (const a of aceptadas) {
-      // stock real tras el descuento (leído dentro de la misma transacción)
-      const actual = await tx.producto.findUniqueOrThrow({ where: { id: a.p.id } });
-      await tx.movimientoInventario.create({
-        data: { productoId: a.p.id, tipo: "venta", gramos: -a.gramos, stockResultante: actual.stockGramos, pedidoId: pedido.id },
-      });
+
+  // Dos pedidos de la misma cuenta a la vez pueden pedir el mismo número de orden: se reintenta.
+  let resultado: Awaited<ReturnType<typeof intento>> | undefined;
+  for (let i = 0; i < 4 && !resultado; i++) {
+    try {
+      resultado = await intento();
+    } catch (e) {
+      const repetido = e instanceof Prisma.PrismaClientKnownRequestError && (e.code === "P2002" || e.code === "P2034");
+      if (!repetido || i === 3) throw e;
     }
-    const factura: Factura = {
-      pedidoId: pedido.id,
-      numero: numeroOrden(pedido.id),
-      fecha: pedido.creadoEn.toISOString(),
-      canal,
-      lineas: lineas.map((l) => ({ nombre: l.nombreProducto, gramos: l.gramos, precioKg: l.precioKg, subtotalCents: l.subtotalCents })),
-      totalCents: pedido.totalCents,
-    };
-    return { ok: true as const, factura, rechazadas };
-  });
-  if (resultado.ok) avisarCambioInventario(`pedido ${resultado.factura.numero}`);
-  return resultado;
-}
-
-export async function reponerStock(productoId: number, gramos: number, nota: string | undefined, db: PrismaClient = prisma) {
-  const p = await db.$transaction(async (tx) => {
-    const p = await tx.producto.update({ where: { id: productoId }, data: { stockGramos: { increment: gramos } } });
-    await tx.movimientoInventario.create({
-      data: { productoId, tipo: "reposicion", gramos, stockResultante: p.stockGramos, nota: nota ?? "Reposición desde /admin" },
-    });
-    return p;
-  });
-  avisarCambioInventario(`reposición ${p.slug}`);
-  return p;
-}
-
-export async function listarProductos(db: PrismaClient = prisma) {
-  return db.producto.findMany({ where: { activo: true }, orderBy: [{ categoria: "asc" }, { nombre: "asc" }] });
+  }
+  if (resultado!.ok) avisarCambio(cuenta, `pedido ${resultado!.factura.numero}`);
+  return resultado!;
 }

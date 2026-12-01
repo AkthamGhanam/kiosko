@@ -1,5 +1,14 @@
-// Base de datos del kiosko. SQLite para la demo; para Postgres cambia
-// provider a "postgresql" y DATABASE_URL, el resto del esquema es igual.
+// Base de datos del kiosko. SQLite en local; para Postgres cambia provider a "postgresql"
+// y DATABASE_URL (scripts/vercel-build.mjs lo hace solo), el resto del esquema es igual.
+//
+// Cada fila lleva la cuenta de ANA a la que pertenece (cuenta_<uid> o el claim "empresa"):
+// una cuenta nunca lee ni escribe lo de otra. El catálogo y las existencias vienen del
+// inventario de ANA (lib/ana/sincronizar.ts); aquí se guarda una copia para vender rápido,
+// descontar de forma atómica y seguir atendiendo si el servidor de ANA no responde.
+//
+// Las cantidades se guardan en milésimas de la unidad del producto (1 kg = 1000, 1 unidad = 1000)
+// y el dinero en centavos. Son enteros guardados como Float (exactos hasta 2^53) para que quepan
+// monedas con muchos ceros.
 generator client {
   provider = "prisma-client-js"
 }
@@ -9,7 +18,97 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model Cuenta {
+  clave          String    @id
+  /// Ficha de la empresa y del asistente ya normalizada (JSON, ver lib/ana/perfil.ts)
+  perfil         String    @default("{}")
+  sincronizadoEn DateTime? @map("sincronizado_en")
+  creadoEn       DateTime  @default(now()) @map("creado_en")
+
+  @@map("kiosko_cuentas")
+}
+
 model Producto {
+  id           Int          @id @default(autoincrement())
+  cuenta       String
+  /// id del producto en el inventario de ANA
+  idAna        String       @map("id_ana")
+  nombre       String
+  categoria    String       @default("")
+  descripcion  String       @default("")
+  /// Unidad de venta tal como está en el inventario: "kg", "unidad", "caja", "litro"...
+  unidad       String       @default("unidad")
+  moneda       String       @default("")
+  /// Precio por unidad, en centavos
+  precioCents  Float        @map("precio_centavos")
+  /// Existencias disponibles en milésimas de unidad. null: el inventario no lleva existencias de este producto.
+  stockMil     Float?       @map("stock_milesimas")
+  /// Vendido en el kiosko que todavía no se descontó en el inventario de ANA
+  pendienteMil Float        @default(0) @map("pendiente_milesimas")
+  activo       Boolean      @default(true)
+  creadoEn     DateTime     @default(now()) @map("creado_en")
+  items        ItemPedido[]
+
+  @@unique([cuenta, idAna])
+  @@index([cuenta, activo])
+  @@map("kiosko_productos")
+}
+
+model Pedido {
+  id       Int          @id @default(autoincrement())
+  cuenta   String
+  /// Correlativo dentro de la cuenta (la orden A-0001 de cada empresa)
+  numero   Int
+  estado   String       @default("confirmado")
+  /// voz | texto | tactil
+  canal    String       @default("tactil")
+  /// Total por moneda (JSON): [{ "moneda": "USD", "cents": 351 }]
+  totales  String       @default("[]")
+  creadoEn DateTime     @default(now()) @map("creado_en")
+  items    ItemPedido[]
+
+  @@unique([cuenta, numero])
+  @@index([cuenta, creadoEn])
+  @@map("kiosko_pedidos")
+}
+
+model ItemPedido {
+  id             Int      @id @default(autoincrement())
+  pedidoId       Int      @map("pedido_id")
+  productoId     Int      @map("producto_id")
+  nombreProducto String   @map("nombre_producto")
+  unidad         String   @default("unidad")
+  moneda         String   @default("")
+  cantidadMil    Float    @map("cantidad_milesimas")
+  precioCents    Float    @map("precio_centavos")
+  subtotalCents  Float    @map("subtotal_centavos")
+  pedido         Pedido   @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  producto       Producto @relation(fields: [productoId], references: [id])
+
+  @@map("kiosko_items_pedido")
+}
+
+/// Frases que el asistente no entendió, por cuenta. Se revisan en /admin.
+model ConsultaNoEntendida {
+  id        Int      @id @default(autoincrement())
+  cuenta    String
+  texto     String
+  respuesta String
+  motivo    String
+  canal     String   @default("voz")
+  creadoEn  DateTime @default(now()) @map("creado_en")
+
+  @@index([cuenta, creadoEn])
+  @@map("kiosko_consultas")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tablas del kiosko anterior (una sola tienda). El código ya no las usa; se dejan en el esquema
+// solo para que publicar esta versión no borre los pedidos que haya en una base existente.
+// Cuando ya no hagan falta, se quitan de aquí y se eliminan con "prisma db push --accept-data-loss".
+// ---------------------------------------------------------------------------------------------
+
+model ProductoAnterior {
   id           Int                     @id @default(autoincrement())
   slug         String                  @unique
   nombre       String
@@ -22,26 +121,26 @@ model Producto {
   imagen       String
   activo       Boolean                 @default(true)
   creadoEn     DateTime                @default(now()) @map("creado_en")
-  items        ItemPedido[]
-  movimientos  MovimientoInventario[]
+  items        ItemPedidoAnterior[]
+  movimientos  MovimientoAnterior[]
 
   @@map("productos")
 }
 
-model Pedido {
+model PedidoAnterior {
   id          Int                    @id @default(autoincrement())
   estado      String                 @default("confirmado")
   /// voz | texto | tactil
   canal       String                 @default("tactil")
   totalCents  Int                    @map("total_centavos")
   creadoEn    DateTime               @default(now()) @map("creado_en")
-  items       ItemPedido[]
-  movimientos MovimientoInventario[]
+  items       ItemPedidoAnterior[]
+  movimientos MovimientoAnterior[]
 
   @@map("pedidos")
 }
 
-model ItemPedido {
+model ItemPedidoAnterior {
   id             Int      @id @default(autoincrement())
   pedidoId       Int      @map("pedido_id")
   productoId     Int      @map("producto_id")
@@ -49,13 +148,13 @@ model ItemPedido {
   gramos         Int
   precioKg       Int      @map("precio_kg_centavos")
   subtotalCents  Int      @map("subtotal_centavos")
-  pedido         Pedido   @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
-  producto       Producto @relation(fields: [productoId], references: [id])
+  pedido         PedidoAnterior   @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  producto       ProductoAnterior @relation(fields: [productoId], references: [id])
 
   @@map("items_pedido")
 }
 
-model MovimientoInventario {
+model MovimientoAnterior {
   id              Int      @id @default(autoincrement())
   productoId      Int      @map("producto_id")
   /// venta | reposicion | ajuste
@@ -66,16 +165,14 @@ model MovimientoInventario {
   pedidoId        Int?     @map("pedido_id")
   nota            String?
   creadoEn        DateTime @default(now()) @map("creado_en")
-  producto        Producto @relation(fields: [productoId], references: [id])
-  pedido          Pedido?  @relation(fields: [pedidoId], references: [id])
+  producto        ProductoAnterior @relation(fields: [productoId], references: [id])
+  pedido          PedidoAnterior?  @relation(fields: [pedidoId], references: [id])
 
   @@index([productoId, creadoEn])
   @@map("movimientos_inventario")
 }
 
-/// Frases que ANA no entendió: se revisan en /admin y se agregan a tests/frases.test.ts
-/// para que el intérprete mejore con cada caso real.
-model ConsultaFallida {
+model ConsultaAnterior {
   id        Int      @id @default(autoincrement())
   texto     String
   respuesta String

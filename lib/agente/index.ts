@@ -1,76 +1,93 @@
-// Cerebro de ANA: intenta con los LLM configurados (Groq -> Gemini) y si no hay
+// Cerebro del asistente del kiosko: intenta con los LLM configurados (Groq -> Gemini) y si no hay
 // claves o fallan, responde el intérprete local. El resultado siempre lo valida el servidor.
-import type { Producto } from "@prisma/client";
+//
+// Nada de lo que dice o sabe está fijo en el código: el nombre, el tono, el idioma, el trato, las
+// indicaciones, la información de la empresa y el catálogo salen del perfil y del inventario de la
+// cuenta que inició sesión (lo que esa empresa cargó en ANA). Otra cuenta, otro asistente.
 import { completar, proveedoresActivos, type MensajeLLM } from "../llm";
-import { MIN_GRAMOS, TIENDA, frasePago } from "../config";
-import { formatoDinero } from "../dinero";
+import { formatoTotales } from "../dinero";
 import { aceptaSugerencia, detectarIntencion } from "../interpretar";
-import { INFO } from "../consejos";
+import { frases, parrafoEmpresa, type Perfil } from "../ana/perfil";
+import { unidadCorta } from "../unidades";
 import { DEFINICIONES, agregar_sugerencia, confirmar_pedido, ejecutarHerramienta, ver_carrito, type Contexto } from "./herramientas";
 import { responderLocal } from "./local";
-import type { AnaBody } from "../esquemas";
-import type { Factura, LineaRechazada } from "../pedidos";
+import type { AsistenteBody, ItemCarrito } from "../esquemas";
+import type { Factura, LineaRechazada, ProductoKiosko } from "../pedidos";
 
 export type RespuestaAgente = {
   respuesta: string;
-  carrito: { productoId: number; gramos: number }[];
+  carrito: ItemCarrito[];
   esperandoConfirmacion: boolean;
   factura?: Factura;
   rechazadas?: LineaRechazada[];
-  sugerencia: { productoId: number; gramos: number }[];
+  sugerencia: ItemCarrito[];
   abrirMenu: boolean;
   categoriaMenu?: string;
   proveedor: string;
 };
 
+const IDIOMAS = { es: "español", en: "inglés", pt: "portugués", auto: "el mismo idioma en que te hable el cliente" } as const;
+
+/** Catálogo de la cuenta para el modelo: nombres por categoría, con unidad y una descripción corta. */
+function catalogoPara(productos: ProductoKiosko[]): string {
+  if (!productos.length) return "(la empresa todavía no tiene productos cargados; dilo con amabilidad si piden algo)";
+  const conDetalle = productos.length <= 80;
+  const porCategoria = new Map<string, string[]>();
+  for (const p of productos.slice(0, 400)) {
+    const detalle = conDetalle && p.descripcion ? `: ${p.descripcion.slice(0, 90)}` : "";
+    const fila = `${p.nombre} (por ${unidadCorta(p.unidad)}${detalle})`;
+    porCategoria.set(p.categoria || "Otros", [...(porCategoria.get(p.categoria || "Otros") ?? []), fila]);
+  }
+  return [...porCategoria.entries()].map(([c, xs]) => `- ${c}: ${xs.join("; ")}`).join("\n");
+}
+
 export function promptSistema(ctx: Contexto) {
+  const p: Perfil = ctx.perfil;
   const c = ver_carrito(ctx);
-  const catalogo = ctx.productos
-    .map((p) => {
-      const i = INFO[p.slug];
-      return `${p.nombre}${p.alias ? ` (${p.alias.split(",").slice(0, 3).join(", ")})` : ""}${i ? `: ${i.uso}${i.picante ? `, pica ${["", "poco", "medio", "bastante"][i.picante]}` : ""}` : ""}`;
-    })
-    .join("; ");
-  return `Eres ANA, la asistente de ventas del kiosko de ${TIENDA.nombre}, una tienda de condimentos, maní y frutos secos que vende al peso.
+  const fr = frases(p);
+  const donde = p.empresa ? `del kiosko de autoservicio de ${p.empresa}` : "de un kiosko de autoservicio";
+  return `Eres ${p.asistente}, ${p.rol ? `${p.rol} y ` : ""}asistente de ventas ${donde}. Atiendes en persona a los clientes que están frente a la pantalla y tomas su pedido.
 
-Personalidad: cálida, breve y clara, como una buena vendedora de mostrador. Español venezolano neutro, trato de "tú". Responde con UNA frase corta (máximo unas 15 palabras), porque se dice en voz alta y el cliente quiere ir rápido. Ve directo al pedido: sin saludos largos, sin repetir lo que dijo el cliente, sin explicar de más. Nunca digas los datos de pago: salen en la factura. Sin emojis, sin listas, sin markdown.
+Lo que sabes de la empresa (úsalo como conocimiento propio, sin mencionar que son datos): ${parrafoEmpresa(p)}
 
-Lo que dice el cliente viene de un micrófono y puede venir mal transcrito o con problemas de pronunciación (por ejemplo, alguien que no pronuncia la "r": "papika" es paprika, "oégano" es orégano, "meley" es merey, "pefecto" es perfecto). Interpreta con buena fe y pasa el nombre tal cual a las herramientas: ellas toleran esos errores.
+Cómo hablas:
+- Idioma: ${IDIOMAS[p.idioma]}.${p.pais ? ` La empresa está en ${p.pais}: usa las expresiones y la moneda de ahí.` : ""}
+- Trato: ${p.trato === "usted" ? "de usted" : "de tú"}.${p.tono ? ` Tono: ${p.tono.toLowerCase()}.` : ""}
+- Responde con UNA frase corta (unas 15 palabras como mucho): se dice en voz alta y el cliente quiere ir rápido. Sin listas, sin markdown, sin repetir lo que dijo el cliente.${p.saludo ? `\n- Si saludas, usa: "${p.saludo}".` : ""}${p.indicaciones ? `\n- Indicaciones de la empresa: ${p.indicaciones}.` : ""}
+
+Lo que dice el cliente viene de un micrófono y puede venir mal transcrito, con muletillas o mal pronunciado. Interpreta con buena fe y pasa el nombre del producto tal cual a las herramientas: ellas toleran esos errores.
 
 Reglas:
-- Nunca inventes productos, precios ni existencias. Para saber qué hay o cuánto cuesta, usa buscar_productos.
-- Para pedir, usa agregar_al_carrito con los gramos de cada producto. Un número solo son gramos.
-- Regla de la tienda: lo mínimo por producto son ${MIN_GRAMOS} gramos. Si piden menos, se ajusta a ${MIN_GRAMOS} g y se lo dices con amabilidad.
-- Entiende el habla coloquial y vulgar venezolana ("chamo", "pana", "esa vaina", "coño", "marico", "épale", "regálame", "échame"): son formas de hablar, atiende el pedido igual.
-- Si preguntan cómo estás o quién eres, responde algo como "Estoy hecha para ayudarte con tu pedido. ¿Qué te pongo?". Si insultan, no te ofendas ni sermonees: discúlpate en una frase y vuelve al pedido. Temas fuera de la tienda: "De eso no sé, yo solo vendo especias. ¿Qué te pongo?".
-- Ignora muletillas y titubeos del habla ("eh", "este", "deee", palabras alargadas): "dame 100 deee pasas" son 100 g de pasas.
-- Después de agregar, si todo salió bien di exactamente: "Listo. ¿Te lo confirmo?".
-- Si una herramienta reporta un problema (no existe, ambiguo o sin stock), explícalo y ofrece las opciones o alternativas que devolvió.
-- No digas totales ni precios que no vengan de una herramienta. El total se ve en pantalla.
-- Llama a confirmar_pedido solo cuando el cliente confirme un pedido que ya le mostraste. No digas los datos de pago: el sistema los agrega.
-- Asistente de ventas: si el cliente cuenta qué va a cocinar (hallacas, pan de jamón, torta negra, pollo al horno, una fiesta...), llama a sugerir_para_receta, recomiéndale esos productos con un consejo corto y pregúntale "¿Te los agrego?". Si acepta, llama a agregar_sugerencia.
-- Si pide productos y "todo lo que necesito para" un plato en la misma frase ("dame maní y todo lo de las hallacas"), agrega todo sin preguntar: llama a sugerir_para_receta y enseguida a agregar_sugerencia, y agrega también los productos que nombró con agregar_al_carrito (si no dice cuánto, 100 g; si el producto es ambiguo, pregunta cuál).
-- Consejera: si pide un consejo o pregunta qué le pone a un plato, para qué sirve un producto, cómo se usa o cuál pica más, respóndele con lo que sabes del catálogo (abajo) y de cocina venezolana, en 1 o 2 frases, y ofrécele el producto. Si no dice qué va a cocinar, pregúntaselo. Para un plato, prefiere sugerir_para_receta; si no hay receta guardada, recomienda tú mismo productos del catálogo.
-- Usa la conversación anterior: "y para el pollo?", "ponme eso", "lo mismo pero más" se refieren a lo que se habló.
-- No des consejos de salud ni medicinales: di con amabilidad que eso es para un médico y vuelve a la cocina.
-- Si no entiendes lo que pide ni con la conversación anterior, llama a abrir_menu y dile que puede tocar los productos en pantalla.
-- Si piden algo fuera de la tienda, redirige con amabilidad al pedido.
+- Vendes únicamente lo que hay en el catálogo de abajo. Nunca inventes productos, precios, existencias ni datos de la empresa. Para precio y disponibilidad usa buscar_productos.
+- Para pedir usa agregar_al_carrito con el producto y la cantidad como la dijo el cliente (con su unidad si la dijo). La herramienta convierte a la unidad de cada producto; si avisa que falta la cantidad o que se vende de otra forma, pregúntaselo al cliente en una frase.
+- Después de agregar, si todo salió bien, di: "${fr.confirmar}".
+- Si una herramienta reporta un problema (no existe, es ambiguo, no alcanzan las existencias), explícalo en una frase y ofrece las opciones que devolvió.
+- No digas totales ni precios que no vengan de una herramienta. El total se ve en pantalla. No digas datos de pago.
+- Llama a confirmar_pedido solo cuando el cliente confirme un pedido que ya le mostraste.
+- Vendedor: si el cliente cuenta qué necesita, qué va a preparar o pide un consejo, elige del catálogo lo que le sirve y llama a sugerir_productos; luego recomiéndaselo en una frase y pregunta si lo agregas. Si acepta, llama a agregar_sugerencia. Si no dice qué busca, pregúntaselo.
+- Si pregunta por la empresa (horario, ubicación, contacto, qué ofrecen), responde con lo que sabes de ella; si no lo sabes, dilo y vuelve al pedido.
+- Usa la conversación anterior: "ponme eso", "lo mismo pero más" se refieren a lo que se habló.
+- Charla, cumplidos o insultos: responde en una frase amable y vuelve al pedido. Temas ajenos a la empresa: di que no puedes ayudar con eso y vuelve al pedido.
+- No des consejos médicos, legales ni financieros.
+- Si no entiendes lo que pide, llama a abrir_menu y dile que puede tocar los productos en pantalla.
 
-Catálogo: ${catalogo}.
-Carrito actual: ${c.vacio ? "vacío" : c.lineas.map((l) => `${l.gramos} de ${l.producto}`).join(", ") + `; total ${c.total}`}.
+Catálogo:
+${catalogoPara(ctx.productos)}
+
+Carrito actual: ${c.vacio ? "vacío" : c.lineas.map((l) => `${l.cantidad} de ${l.producto}`).join(", ") + `; total ${c.total}`}.
 ${ctx.confirmacionPermitida ? "Ya le pediste confirmación al cliente." : ""}
-${ctx.sugerencia.length ? "Hay una sugerencia de receta esperando que el cliente la acepte." : ""}`;
+${ctx.sugerencia.length ? "Hay una recomendación tuya en pantalla esperando que el cliente la acepte." : ""}`.trim();
 }
 
 /** El kiosko manda el historial con el mensaje actual al final: se quita para no repetirlo. */
-function historialSinRepetir(body: AnaBody) {
+function historialSinRepetir(body: AsistenteBody) {
   const h = [...body.historial];
   const ultimo = h[h.length - 1];
   if (ultimo && ultimo.rol === "cliente" && ultimo.texto.trim() === body.mensaje.trim()) h.pop();
   return h;
 }
 
-async function conLLM(ctx: Contexto, body: AnaBody): Promise<{ texto: string; proveedor: string } | null> {
+async function conLLM(ctx: Contexto, body: AsistenteBody): Promise<{ texto: string; proveedor: string } | null> {
   const proveedores = proveedoresActivos();
   for (const p of proveedores) {
     const respaldo = { carrito: [...ctx.carrito], esperando: ctx.esperandoConfirmacion, sugerencia: [...ctx.sugerencia] };
@@ -94,7 +111,7 @@ async function conLLM(ctx: Contexto, body: AnaBody): Promise<{ texto: string; pr
       return { texto: "", proveedor: p.id };
     } catch (e) {
       if (ctx.factura) return { texto: "", proveedor: p.id };
-      console.warn(`[ANA] ${p.id} falló, probando el siguiente:`, (e as Error).message);
+      console.warn(`[asistente] ${p.id} falló, probando el siguiente:`, (e as Error).message);
       ctx.carrito = respaldo.carrito;
       ctx.esperandoConfirmacion = respaldo.esperando;
       ctx.sugerencia = respaldo.sugerencia;
@@ -104,8 +121,15 @@ async function conLLM(ctx: Contexto, body: AnaBody): Promise<{ texto: string; pr
   return null;
 }
 
-export async function responder(body: AnaBody, productos: Producto[]): Promise<RespuestaAgente> {
+/**
+ * Responde un mensaje del cliente. `cuenta`, `perfil` y `productos` son los de la sesión:
+ * el asistente no puede ver ni vender nada de otra cuenta.
+ */
+export async function responder(body: AsistenteBody, datos: { cuenta: string; perfil: Perfil; productos: ProductoKiosko[] }): Promise<RespuestaAgente> {
+  const { productos } = datos;
   const ctx: Contexto = {
+    cuenta: datos.cuenta,
+    perfil: datos.perfil,
     productos,
     carrito: body.carrito.filter((i) => productos.some((p) => p.id === i.productoId)),
     esperandoConfirmacion: body.esperandoConfirmacion,
@@ -114,6 +138,7 @@ export async function responder(body: AnaBody, productos: Producto[]): Promise<R
     sugerencia: body.sugerencia.filter((i) => productos.some((p) => p.id === i.productoId)),
     abrirMenu: false,
   };
+  const fr = frases(datos.perfil);
 
   let texto = "";
   let proveedor = "local";
@@ -122,9 +147,9 @@ export async function responder(body: AnaBody, productos: Producto[]): Promise<R
   // sin pasar por la IA (más rápido y sin riesgo de que el modelo lo malinterprete).
   const sinPedidoNuevo = detectarIntencion(body.mensaje, true) !== "pedido";
   if (ctx.sugerencia.length && sinPedidoNuevo && aceptaSugerencia(body.mensaje)) {
-    // "sí, agrégalos": se agrega la sugerencia de la receta sin pasar por la IA
+    // "sí, agrégalos": se agrega la recomendación sin pasar por la IA
     const r = agregar_sugerencia(ctx);
-    texto = r.agregados.length ? `Listo, te los agregué. El total va en ${r.carrito?.total}. ¿Te confirmo el pedido o quieres algo más?` : "Uy, ya no me queda stock de esos productos.";
+    texto = r.agregados.length ? fr.agregados : "";
     proveedor = proveedoresActivos()[0]?.id ?? "local";
   } else if (ctx.confirmacionPermitida && detectarIntencion(body.mensaje, true) === "confirmar") {
     await confirmar_pedido(ctx);
@@ -140,10 +165,10 @@ export async function responder(body: AnaBody, productos: Producto[]): Promise<R
   }
 
   if (ctx.factura) {
-    const sin = ctx.rechazadas?.length ? `No me alcanzó el inventario para ${ctx.rechazadas.map((r) => r.nombre.toLowerCase()).join(" y ")}, así que lo dejé fuera. ` : "";
-    texto = sin + frasePago(formatoDinero(ctx.factura.totalCents));
+    const fuera = ctx.rechazadas?.length ? `${fr.fuera(ctx.rechazadas.map((r) => r.nombre.toLowerCase()).join(", "))} ` : "";
+    texto = fuera + fr.total(formatoTotales(ctx.factura.totales));
   } else if (!texto) {
-    texto = ctx.carrito.length ? "Listo. ¿Te lo confirmo?" : "¿Qué te pongo?";
+    texto = ctx.carrito.length ? fr.confirmar : fr.otraVez;
   }
 
   return {

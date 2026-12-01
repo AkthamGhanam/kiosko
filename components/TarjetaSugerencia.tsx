@@ -2,46 +2,46 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useKiosko } from "@/lib/cliente/store";
 import { aceptarSugerencia, rechazarSugerencia } from "@/lib/cliente/orquestador";
-import { formatoDinero, formatoGramos, subtotalCents } from "@/lib/dinero";
+import { useTextos } from "@/lib/cliente/textos";
+import { formatoTotales, subtotalCents, totales } from "@/lib/dinero";
+import { formatoCantidad } from "@/lib/unidades";
 
-/** Lo que ANA recomienda para la receta del cliente, listo para agregar con un toque. */
+/** Lo que el asistente recomienda, listo para agregar con un toque. */
 export function TarjetaSugerencia() {
   const sugerencia = useKiosko((e) => e.sugerencia);
   const productos = useKiosko((e) => e.productos);
+  const tx = useTextos();
   const lineas = sugerencia.flatMap((s) => {
     const p = productos.find((x) => x.id === s.productoId);
-    return p ? [{ ...s, p }] : [];
+    return p ? [{ ...s, p, moneda: p.moneda, subtotalCents: subtotalCents(s.cantidad, p.precioCents) }] : [];
   });
-  const total = lineas.reduce((t, l) => t + subtotalCents(l.gramos, l.p.precioKg), 0);
   return (
     <AnimatePresence>
       {lineas.length > 0 && (
         <motion.div
           key="sugerencia"
-          initial={{ opacity: 0, y: 24, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 16, scale: 0.97 }}
-          transition={{ type: "spring", stiffness: 340, damping: 30 }}
-          className="pointer-events-auto w-full rounded-3xl bg-white/95 p-3 shadow-2xl shadow-tinta/15 ring-1 ring-arena backdrop-blur"
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 10 }}
+          transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+          className="pointer-events-auto w-full rounded-2xl border border-linea bg-panel p-3.5"
         >
-          <p className="px-1 pb-2 text-[0.7rem] font-bold uppercase tracking-widest text-paprika">ANA te recomienda</p>
-          <div className="sin-scroll flex gap-2 overflow-x-auto pb-2">
+          <p className="px-1 pb-2.5 text-[0.65rem] font-semibold uppercase tracking-[0.25em] text-texto-3">{tx.recomendacion}</p>
+          <ul className="sin-scroll flex gap-2 overflow-x-auto pb-3">
             {lineas.map((l) => (
-              <div key={l.productoId} className="flex w-20 shrink-0 flex-col items-center text-center">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={l.p.imagen} alt="" className="h-14 w-14" />
-                <span className="line-clamp-2 text-[0.7rem] font-semibold leading-tight">{l.p.nombre}</span>
-                <span className="tabular text-[0.65rem] text-tinta-2">{formatoGramos(l.gramos)}</span>
-              </div>
+              <li key={l.productoId} className="flex shrink-0 flex-col rounded-xl border border-linea px-3 py-2">
+                <span className="max-w-36 truncate text-sm font-semibold">{l.p.nombre}</span>
+                <span className="tabular text-xs text-texto-3">{formatoCantidad(l.cantidad, l.p.unidad)}</span>
+              </li>
             ))}
-          </div>
+          </ul>
           <div className="flex items-center gap-2">
-            <motion.button whileTap={{ scale: 0.95 }} onClick={rechazarSugerencia} className="rounded-2xl px-4 py-3 text-sm font-semibold text-tinta-2 ring-1 ring-arena">
-              No, gracias
+            <motion.button whileTap={{ scale: 0.97 }} onClick={rechazarSugerencia} className="h-12 rounded-xl border border-linea px-4 text-sm font-medium text-texto-2">
+              {tx.noGracias}
             </motion.button>
-            <motion.button whileTap={{ scale: 0.95 }} onClick={aceptarSugerencia} className="flex flex-1 items-center justify-between rounded-2xl bg-paprika px-4 py-3 text-base font-bold text-white">
-              <span>Agregar todo</span>
-              <span className="tabular">{formatoDinero(total)}</span>
+            <motion.button whileTap={{ scale: 0.97 }} onClick={aceptarSugerencia} className="flex h-12 flex-1 items-center justify-between rounded-xl bg-claro px-4 text-sm font-semibold text-fondo">
+              <span>{tx.agregarTodo}</span>
+              <span className="tabular">{formatoTotales(totales(lineas))}</span>
             </motion.button>
           </div>
         </motion.div>

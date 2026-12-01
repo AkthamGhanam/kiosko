@@ -1,33 +1,44 @@
-// Toda la aritmética de dinero es en centavos enteros.
-import { TIENDA } from "./config";
+// Toda la aritmética de dinero es en centavos enteros. La moneda es la que cada empresa
+// escribió en su inventario ("USD", "COP", "Bs", o nada): el kiosko no asume ninguna.
 
-/** Subtotal en centavos de `gramos` a `precioKgCents` por kilo, redondeado al centavo. */
-export function subtotalCents(gramos: number, precioKgCents: number): number {
-  if (!Number.isInteger(gramos) || gramos <= 0) throw new Error("Gramos inválidos");
-  if (!Number.isInteger(precioKgCents) || precioKgCents < 0) throw new Error("Precio inválido");
-  return Math.round((gramos * precioKgCents) / 1000);
+/** Subtotal en centavos de `mil` milésimas de unidad a `precioCents` por unidad, redondeado al centavo. */
+export function subtotalCents(mil: number, precioCents: number): number {
+  if (!Number.isInteger(mil) || mil <= 0) throw new Error("Cantidad inválida");
+  if (!Number.isInteger(precioCents) || precioCents < 0) throw new Error("Precio inválido");
+  return Math.round((mil * precioCents) / 1000);
 }
 
-export function totalCents(lineas: { subtotalCents: number }[]): number {
-  return lineas.reduce((s, l) => s + l.subtotalCents, 0);
+export type Total = { moneda: string; cents: number };
+
+/** Suma por moneda: si el inventario mezcla monedas, no se suman peras con manzanas. */
+export function totales(lineas: { moneda: string; subtotalCents: number }[]): Total[] {
+  const m = new Map<string, number>();
+  for (const l of lineas) m.set(l.moneda, (m.get(l.moneda) ?? 0) + l.subtotalCents);
+  return [...m.entries()].map(([moneda, cents]) => ({ moneda, cents }));
 }
 
-export function formatoDinero(cents: number): string {
+const ES_DOLAR = /^(usd|us\$|\$|dolar|dolares|dólar|dólares)$/i;
+
+export function formatoDinero(cents: number, moneda = ""): string {
   const n = cents / 100;
-  if (TIENDA.moneda === "USD") return `$${n.toFixed(2)}`;
-  return new Intl.NumberFormat("es-VE", { style: "currency", currency: TIENDA.moneda }).format(n);
+  const m = moneda.trim();
+  if (ES_DOLAR.test(m)) return `$${n.toFixed(2)}`;
+  // otras monedas: sin decimales cuando el monto es redondo ("12.000 COP"), con dos si no ("120,50 Bs")
+  const decimales = Number.isInteger(n) ? 0 : 2;
+  const cifra = n.toLocaleString("es", { minimumFractionDigits: decimales, maximumFractionDigits: decimales, useGrouping: "always" } as Intl.NumberFormatOptions);
+  return m ? `${cifra} ${m}` : cifra;
 }
 
-/** Para la voz: "4 dólares con 35 centavos". */
-export function dineroHablado(cents: number): string {
-  if (TIENDA.moneda !== "USD") return formatoDinero(cents);
-  const d = Math.floor(cents / 100);
-  const c = cents % 100;
-  const dol = `${d} ${d === 1 ? "dólar" : "dólares"}`;
-  return c ? `${dol} con ${c} ${c === 1 ? "centavo" : "centavos"}` : dol;
+export function formatoTotales(ts: Total[]): string {
+  return ts.length ? ts.map((t) => formatoDinero(t.cents, t.moneda)).join(" + ") : formatoDinero(0);
 }
 
-export function formatoGramos(g: number): string {
-  if (g >= 1000) return `${(g / 1000).toLocaleString("es-VE", { maximumFractionDigits: 3 })} kg`;
-  return `${g} g`;
+/** Lee el campo `totales` de un pedido guardado (JSON). */
+export function leerTotales(json: string): Total[] {
+  try {
+    const v = JSON.parse(json);
+    return Array.isArray(v) ? v.filter((t) => t && typeof t.cents === "number").map((t) => ({ moneda: String(t.moneda ?? ""), cents: t.cents })) : [];
+  } catch {
+    return [];
+  }
 }

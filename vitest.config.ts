@@ -6,7 +6,8 @@ export default defineConfig({
   test: {
     environment: "node",
     globalSetup: ["./tests/setup-db.ts"],
-    env: { DATABASE_URL: "file:./test.db" },
+    // tests/ana.test.ts levanta la ANA simulada en este puerto
+    env: { DATABASE_URL: "file:./test.db", ANA_SIMULADOR_URL: "http://127.0.0.1:5199", ANA_SINCRONIZAR_SEGUNDOS: "60" },
     fileParallelism: false,
   },
 });

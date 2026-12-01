@@ -1,117 +1,109 @@
 import { describe, expect, it } from "vitest";
-import { detectarIntencion, interpretarPedido } from "@/lib/interpretar";
+import { cantidadSuelta, detectarIntencion, interpretarPedido } from "@/lib/interpretar";
 import { buscarProducto } from "@/lib/buscar";
-import { CATALOGO } from "@/prisma/catalogo";
+import { cuentasDeEjemplo } from "../scripts/ana-simulada.mjs";
 
-const productos = CATALOGO.map((p, i) => ({ id: i + 1, slug: p.slug, nombre: p.nombre, alias: p.alias.join(",") }));
-const slugDe = (q: string) => {
-  const r = buscarProducto(q, productos);
-  return r.tipo === "exacto" ? r.producto.slug : r.tipo;
+const ejemplo = cuentasDeEjemplo();
+const especias = ejemplo["especias@demo.test"].inventario!.map((p, i) => ({ id: i + 1, nombre: String(p.item) }));
+const cafe = ejemplo["cafe@demo.test"].inventario!.map((p, i) => ({ id: i + 1, nombre: String(p.item) }));
+const enEspecias = (q: string) => {
+  const r = buscarProducto(q, especias);
+  return r.tipo === "exacto" ? r.producto.nombre : r.tipo;
+};
+const enCafe = (q: string) => {
+  const r = buscarProducto(q, cafe);
+  return r.tipo === "exacto" ? r.producto.nombre : r.tipo;
 };
 
-describe("interpretar pedidos", () => {
-  it("entiende el pedido del guion de la demo", () => {
-    expect(interpretarPedido("Hola Ana, quiero pedir 120 gr de avena, 100 de dandy, 50 de paprika y otros 100 de maní salado")).toEqual([
-      { texto: "avena", gramos: 120 },
-      { texto: "dandy", gramos: 100 },
-      { texto: "paprika", gramos: 50 },
-      { texto: "mani salado", gramos: 100 },
+describe("interpretar pedidos (sin conocer ningún catálogo)", () => {
+  it("separa cantidades y productos de una frase larga", () => {
+    expect(interpretarPedido("Hola, quiero pedir 120 gr de avena, 100 de dandy, 50 de paprika y otros 100 de maní salado")).toEqual([
+      { texto: "avena", valor: 120, unidad: "g" },
+      { texto: "dandy", valor: 100, unidad: null },
+      { texto: "paprika", valor: 50, unidad: null },
+      { texto: "mani salado", valor: 100, unidad: null },
     ]);
-  });
-
-  it("asume gramos cuando solo hay un número", () => {
-    expect(interpretarPedido("100 de dandy")).toEqual([{ texto: "dandy", gramos: 100 }]);
   });
 
   it("entiende kilos, medio kilo, cuarto y números en palabras", () => {
     expect(interpretarPedido("un kilo de avena y medio kilo de comino")).toEqual([
-      { texto: "avena", gramos: 1000 },
-      { texto: "comino", gramos: 500 },
+      { texto: "avena", valor: 1, unidad: "kg" },
+      { texto: "comino", valor: 0.5, unidad: "kg" },
     ]);
-    expect(interpretarPedido("1,5 kg de mani tostado")).toEqual([{ texto: "mani tostado", gramos: 1500 }]);
-    expect(interpretarPedido("un cuarto de canela")).toEqual([{ texto: "canela", gramos: 250 }]);
-    expect(interpretarPedido("ciento cincuenta gramos de merey")).toEqual([{ texto: "merey", gramos: 150 }]);
-    expect(interpretarPedido("200gr de pasas")).toEqual([{ texto: "pasas", gramos: 200 }]);
-    expect(interpretarPedido("kilo y medio de avena")).toEqual([{ texto: "avena", gramos: 1500 }]);
-    expect(interpretarPedido("1 kilo y medio de avena")).toEqual([{ texto: "avena", gramos: 1500 }]);
+    expect(interpretarPedido("un cuarto de almendras")).toEqual([{ texto: "almendras", valor: 0.25, unidad: "kg" }]);
+    expect(interpretarPedido("kilo y medio de avena")).toEqual([{ texto: "avena", valor: 1.5, unidad: "kg" }]);
+    expect(interpretarPedido("doscientos cincuenta gramos de pasas")).toEqual([{ texto: "pasas", valor: 250, unidad: "g" }]);
+    expect(interpretarPedido("1,5 kilos de avena")).toEqual([{ texto: "avena", valor: 1.5, unidad: "kg" }]);
+    expect(interpretarPedido("250gr de linaza")).toEqual([{ texto: "linaza", valor: 250, unidad: "g" }]);
   });
 
-  it("detecta intenciones", () => {
-    expect(detectarIntencion("Perfecto", true)).toBe("confirmar");
-    expect(detectarIntencion("Confirmo", true)).toBe("confirmar");
-    expect(detectarIntencion("Perfecto", false)).toBe("otro");
-    expect(detectarIntencion("no, espera", true)).toBe("otro");
+  it("entiende pedidos por unidades", () => {
+    expect(interpretarPedido("dame dos capuchinos y tres croissants")).toEqual([
+      { texto: "capuchinos", valor: 2, unidad: null },
+      { texto: "croissants", valor: 3, unidad: null },
+    ]);
+    expect(interpretarPedido("una docena de galletas")).toEqual([{ texto: "galletas", valor: 12, unidad: "u" }]);
+    expect(interpretarPedido("media docena de galletas")).toEqual([{ texto: "galletas", valor: 6, unidad: "u" }]);
+    expect(interpretarPedido("2 unidades de brownie")).toEqual([{ texto: "brownie", valor: 2, unidad: "u" }]);
+    expect(interpretarPedido("medio litro de jugo")).toEqual([{ texto: "jugo", valor: 0.5, unidad: "l" }]);
+  });
+
+  it("marca las cantidades que salen de un artículo o de 'un poquito'", () => {
+    expect(interpretarPedido("dame un café y una torta")).toEqual([
+      { texto: "cafe", valor: 1, unidad: null, articulo: true },
+      { texto: "torta", valor: 1, unidad: null, articulo: true },
+    ]);
+    expect(interpretarPedido("un poquito de canela")).toEqual([{ texto: "canela", valor: 0, unidad: null, minimo: true }]);
+  });
+
+  it("lee una cantidad dicha sin producto", () => {
+    expect(cantidadSuelta("agrégale 1 kg más")).toEqual({ valor: 1, unidad: "kg" });
+    expect(cantidadSuelta("que sean 300")).toEqual({ valor: 300, unidad: null });
+    expect(cantidadSuelta("kilo")).toEqual({ valor: 1, unidad: "kg" });
+    expect(cantidadSuelta("hola")).toBeNull();
+  });
+});
+
+describe("intención del cliente", () => {
+  it("distingue pedir, confirmar, cancelar, quitar, precio y carrito", () => {
+    expect(detectarIntencion("dame 100 de pasas", false)).toBe("pedido");
+    expect(detectarIntencion("perfecto", true)).toBe("confirmar");
+    expect(detectarIntencion("perfecto", false)).not.toBe("confirmar");
+    expect(detectarIntencion("cancela todo", true)).toBe("cancelar");
     expect(detectarIntencion("quita el comino", true)).toBe("quitar");
     expect(detectarIntencion("cuánto cuesta la canela", false)).toBe("precio");
-    expect(detectarIntencion("Hola Ana", false)).toBe("saludo");
-    expect(detectarIntencion("dame 100 de pasas", true)).toBe("pedido");
+    expect(detectarIntencion("cuánto llevo", true)).toBe("carrito");
+    expect(detectarIntencion("hola buenas", false)).toBe("saludo");
+  });
+
+  it("un artículo solo no convierte una frase en pedido", () => {
+    expect(detectarIntencion("dame un momento", false)).toBe("otro");
+    expect(detectarIntencion("eres una máquina", false)).toBe("otro");
   });
 });
 
-describe("búsqueda difusa", () => {
-  it("reconoce alias y errores comunes", () => {
-    expect(slugDe("dandy")).toBe("mani-dandy");
-    expect(slugDe("paprica")).toBe("paprika");
-    expect(slugDe("many salado")).toBe("mani-salado");
-    expect(slugDe("mani salado")).toBe("mani-salado");
-    expect(slugDe("avena")).toBe("avena");
-    expect(slugDe("pimienta")).toBe("pimienta-negra");
-    expect(slugDe("oregano")).toBe("oregano");
-    expect(slugDe("achiote")).toBe("onoto");
-    expect(slugDe("almendra")).toBe("almendras");
+describe("búsqueda en el catálogo de cada cuenta", () => {
+  it("tolera errores de escritura, de pronunciación y del micrófono", () => {
+    expect(enEspecias("paprica")).toBe("Paprika");
+    expect(enEspecias("papika")).toBe("Paprika");
+    expect(enEspecias("oégano")).toBe("Orégano");
+    expect(enEspecias("meley")).toBe("Merey");
+    expect(enEspecias("pimienta nega")).toBe("Pimienta negra");
+    expect(enEspecias("many salado")).toBe("Maní salado");
+    expect(enEspecias("dandy")).toBe("Maní Dandy");
+    expect(enEspecias("canela")).toBe("Canela molida");
   });
 
-  it("pide aclarar cuando es ambiguo", () => {
-    const r = buscarProducto("mani", productos);
-    expect(r.tipo).toBe("ambiguo");
+  it("pide aclarar cuando hay varias opciones y no inventa productos", () => {
+    expect(enEspecias("maní")).toBe("ambiguo");
+    expect(enEspecias("pizza")).toBe("ninguno");
   });
 
-  it("no inventa productos", () => {
-    const r = buscarProducto("caviar", productos);
-    expect(r.tipo).toBe("ninguno");
-  });
-});
-
-describe("entiende a quien no pronuncia la r", () => {
-  it("encuentra productos dichos sin r o con l", () => {
-    expect(slugDe("papika")).toBe("paprika");
-    expect(slugDe("oégano")).toBe("oregano");
-    expect(slugDe("olegano")).toBe("oregano");
-    expect(slugDe("meley")).toBe("merey");
-    expect(slugDe("almendlas")).toBe("almendras");
-    expect(slugDe("pimienta nega")).toBe("pimienta-negra");
-  });
-
-  it("entiende cantidades y confirmaciones sin r", () => {
-    expect(interpretarPedido("tescientos glamos de comino")).toEqual([{ texto: "comino", gramos: 300 }]);
-    expect(detectarIntencion("pefecto", true)).toBe("confirmar");
-    expect(detectarIntencion("confimo", true)).toBe("confirmar");
-    expect(detectarIntencion("clalo que sí", true)).toBe("confirmar");
-  });
-});
-
-describe("recetas", () => {
-  it("reconoce el plato aunque lo digan distinto", async () => {
-    const { detectarReceta } = await import("@/lib/recetas");
-    expect(detectarReceta("quiero hacer hallacas")?.plato).toBe("hallacas");
-    expect(detectarReceta("voy a prepalar allacas")?.plato).toBe("hallacas");
-    expect(detectarReceta("un pabeyon criollo")?.plato).toBe("carne mechada");
-    expect(detectarReceta("pan de jamón para navidad")?.plato).toBe("pan de jamón");
-    expect(detectarReceta("100 de avena")).toBeNull();
-  });
-
-  it("solo sugiere productos que existen en el catálogo", async () => {
-    const { RECETAS } = await import("@/lib/recetas");
-    const slugs = new Set(CATALOGO.map((p) => p.slug));
-    for (const r of RECETAS) for (const i of r.items) expect(slugs.has(i.slug), `${r.plato}: ${i.slug}`).toBe(true);
-  });
-});
-
-describe("transcripción", () => {
-  it("quita marcas de ruido del entorno", async () => {
-    const { limpiarTranscripcion } = await import("@/lib/vozServidor");
-    expect(limpiarTranscripcion("(música de fondo) quiero 100 de comino [risas]")).toBe("quiero 100 de comino");
-    expect(limpiarTranscripcion("(ruido)")).toBe("");
-    expect(limpiarTranscripcion(" . ")).toBe("");
+  it("cada cuenta solo encuentra lo suyo", () => {
+    expect(enCafe("capuchinos")).toBe("Capuchino");
+    expect(enCafe("un brownie")).toBe("Brownie de chocolate");
+    expect(enCafe("café en grano")).toBe("Café en grano de la casa");
+    expect(enCafe("paprika")).toBe("ninguno");
+    expect(enEspecias("capuchino")).toBe("ninguno");
   });
 });
