@@ -1,12 +1,10 @@
-// Búsqueda difusa de productos por nombre y alias ("many" = maní, "paprica" = paprika).
-// Es pura: recibe la lista de productos, así se puede probar sin base de datos.
+// Búsqueda difusa de productos por nombre ("many" = maní, "paprica" = paprika).
+// Es pura: recibe el catálogo de la cuenta, así se puede probar sin base de datos.
 import { quitarMuletillas, similitudFlexible } from "./texto";
 
 export type ProductoBuscable = {
   id: number;
-  slug: string;
   nombre: string;
-  alias: string; // separados por coma
 };
 
 export type Coincidencia<P extends ProductoBuscable> = { producto: P; puntaje: number };
@@ -16,12 +14,17 @@ export type ResultadoBusqueda<P extends ProductoBuscable> =
   | { tipo: "ambiguo"; opciones: P[] }
   | { tipo: "ninguno"; sugerencias: P[] };
 
-const RELLENO = new Set(["de", "del", "la", "el", "los", "las", "un", "una", "unos", "otros", "otro", "otra", "y", "con", "por", "favor", "gramos", "gr", "g"]);
+// Palabras que acompañan al pedido y no distinguen un producto de otro (incluye envases: "dos cajas de leche").
+const RELLENO = new Set([
+  "de", "del", "la", "el", "los", "las", "un", "una", "unos", "unas", "otros", "otro", "otra", "otras", "y", "con", "por", "favor", "gramos", "gr", "g",
+  "unidad", "unidades", "caja", "cajas", "paquete", "paquetes", "bolsa", "bolsas", "botella", "botellas", "lata", "latas", "frasco", "frascos", "sobre", "sobres", "vaso", "vasos",
+]);
 
 function tokens(s: string): string[] {
-  return quitarMuletillas(s)
-    .split(" ")
-    .filter((t) => t && !RELLENO.has(t) && !/^\d/.test(t));
+  const todos = quitarMuletillas(s).replace(/[.,]/g, " ").split(" ").filter(Boolean);
+  const utiles = todos.filter((t) => !RELLENO.has(t) && !/^\d/.test(t));
+  // un producto que se llama justo como una palabra de relleno ("Sobres") no se queda sin nombre
+  return utiles.length ? utiles : todos;
 }
 
 function simToken(a: string, b: string): number {
@@ -44,9 +47,7 @@ export function puntuar<P extends ProductoBuscable>(consulta: string, productos:
   const q = tokens(consulta);
   return productos
     .map((producto) => {
-      const candidatos = [producto.nombre, producto.slug.replace(/-/g, " "), ...producto.alias.split(",")];
-      const puntaje = Math.max(...candidatos.map((c) => puntajeContra(q, c)));
-      return { producto, puntaje };
+      return { producto, puntaje: puntajeContra(q, producto.nombre) };
     })
     .sort((a, b) => b.puntaje - a.puntaje);
 }

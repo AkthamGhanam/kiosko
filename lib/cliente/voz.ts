@@ -1,29 +1,39 @@
 "use client";
-// Voz de ANA: hablar y escuchar.
+// Voz del asistente: hablar y escuchar, en el idioma de la cuenta.
 // Interfaz `MotorVoz` para poder cambiar Web Speech por una TTS de mejor calidad
 // (ElevenLabs, Azure, Piper...) sin tocar el resto: basta con otra implementación
-// que reproduzca audio y llame a iniciarBocaAudio(analizador).
-import { detenerBoca, iniciarBocaAlineada, iniciarBocaAudio, iniciarBocaTexto, resincronizarBoca, type Alineacion } from "./boca";
+// que reproduzca audio y llame a iniciarPulsoAudio(analizador).
+import { detenerPulso, iniciarPulsoAudio, iniciarPulsoTexto, resincronizarPulso } from "./pulso";
+import { api } from "./api";
 import { textoParaVoz } from "../vozTexto";
+import type { Idioma } from "../ana/perfil";
 
 export interface MotorVoz {
   hablar(texto: string): Promise<void>;
   callar(): void;
 }
 
-const NOMBRES_FEMENINOS = /paola|paulina|monica|mónica|helena|elvira|dalia|sabina|laura|lucia|lucía|marisol|camila|elena|salome|salomé|ximena|female|mujer|google español/i;
-const NOMBRES_MASCULINOS = /jorge|diego|pablo|raul|raúl|alvaro|álvaro|carlos|juan|enrique|male\b|hombre/i;
+// Idioma de la cuenta con la sesión abierta. "auto" = el del equipo.
+let idioma: Idioma = "es";
+export function fijarIdioma(i: Idioma) {
+  idioma = i;
+}
+const prefijo = () => (idioma === "auto" ? (typeof navigator !== "undefined" ? navigator.language.slice(0, 2).toLowerCase() : "es") : idioma);
+/** Región para el reconocimiento de voz del navegador: la del equipo si coincide con el idioma. */
+function locale() {
+  const p = prefijo();
+  const delEquipo = typeof navigator !== "undefined" ? navigator.language : "";
+  if (delEquipo.toLowerCase().startsWith(p) && delEquipo.includes("-")) return delEquipo;
+  return ({ es: "es-US", en: "en-US", pt: "pt-BR" } as Record<string, string>)[p] ?? p;
+}
 
 function puntuarVoz(v: SpeechSynthesisVoice): number {
   const lang = v.lang.toLowerCase().replace("_", "-");
-  if (!lang.startsWith("es")) return -1;
+  if (!lang.startsWith(prefijo())) return -1;
   let p = 1;
-  if (lang === "es-ve") p += 6;
-  else if (["es-us", "es-mx", "es-co", "es-419"].includes(lang)) p += 4;
-  else if (lang === "es-es") p += 2;
-  if (NOMBRES_FEMENINOS.test(v.name)) p += 5;
-  if (NOMBRES_MASCULINOS.test(v.name)) p -= 6;
+  if (lang === locale().toLowerCase()) p += 4;
   if (/natural|neural|online|premium|enhanced/i.test(v.name)) p += 3;
+  if (v.localService) p += 1;
   return p;
 }
 
@@ -33,44 +43,45 @@ function elegirVoz(): SpeechSynthesisVoice | null {
   return orden[0]?.[1] ?? null;
 }
 
-export { textoParaVoz };
-
 export class VozNavegador implements MotorVoz {
   private voz: SpeechSynthesisVoice | null = null;
+  private idiomaDeLaVoz = "";
   constructor() {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    this.voz = elegirVoz();
-    speechSynthesis.onvoiceschanged = () => (this.voz = elegirVoz());
+    speechSynthesis.onvoiceschanged = () => (this.idiomaDeLaVoz = "");
   }
 
   hablar(texto: string): Promise<void> {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return Promise.resolve();
     speechSynthesis.cancel();
-    const limpio = textoParaVoz(texto);
+    if (this.idiomaDeLaVoz !== prefijo()) {
+      this.voz = elegirVoz();
+      this.idiomaDeLaVoz = prefijo();
+    }
+    const limpio = textoParaVoz(texto, prefijo());
     // Chrome corta frases largas: se hablan por oraciones
     const partes = limpio.match(/[^.!?¿¡]+[.!?]*|[¿¡][^?!]+[?!]/g)?.map((s) => s.trim()).filter(Boolean) ?? [limpio];
     return new Promise((resolve) => {
       let i = 0;
       const siguiente = () => {
         if (i >= partes.length) {
-          detenerBoca();
+          detenerPulso();
           resolve();
           return;
         }
         const parte = partes[i++];
         const u = new SpeechSynthesisUtterance(parte);
-        u.lang = this.voz?.lang ?? "es-VE";
+        u.lang = this.voz?.lang ?? locale();
         if (this.voz) u.voice = this.voz;
-        u.rate = 1.15;
-        u.pitch = 1.08;
-        u.onstart = () => iniciarBocaTexto(parte, u.rate);
-        u.onboundary = (e) => resincronizarBoca(e.charIndex);
+        u.rate = 1.08;
+        u.onstart = () => iniciarPulsoTexto(parte, u.rate);
+        u.onboundary = (e) => resincronizarPulso(e.charIndex);
         u.onend = () => {
-          detenerBoca();
+          detenerPulso();
           setTimeout(siguiente, 60);
         };
         u.onerror = () => {
-          detenerBoca();
+          detenerPulso();
           siguiente();
         };
         speechSynthesis.speak(u);
@@ -83,7 +94,7 @@ export class VozNavegador implements MotorVoz {
 
   callar() {
     if (typeof window !== "undefined" && "speechSynthesis" in window) speechSynthesis.cancel();
-    detenerBoca();
+    detenerPulso();
   }
 }
 
@@ -97,33 +108,31 @@ export function audioCtx(): AudioContext | null {
   return ctxAudio;
 }
 
-function base64ABuffer(b64: string) {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out.buffer;
-}
-
 /** Voz de ElevenLabs (vía /api/tts). Si falla, habla el navegador para no quedarse muda. */
 export class VozElevenLabs implements MotorVoz {
   private respaldo = new VozNavegador();
   private fuente: AudioBufferSourceNode | null = null;
   private turno = 0;
-  private cache = new Map<string, { audio: string; alineacion: Alineacion | null }>();
+  private cache = new Map<string, Promise<AudioBuffer>>();
 
   constructor() {
     audioCtx();
   }
 
-  private async pedir(texto: string) {
+  private pedir(texto: string): Promise<AudioBuffer> {
     const enCache = this.cache.get(texto);
     if (enCache) return enCache;
-    const res = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto }) });
-    if (!res.ok) throw new Error(`tts ${res.status}`);
-    const j = await res.json();
+    const p = (async () => {
+      const ctx = audioCtx();
+      if (!ctx) throw new Error("sin AudioContext");
+      const res = await api("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ texto }) });
+      if (!res.ok) throw new Error(`tts ${res.status}`);
+      return ctx.decodeAudioData(await res.arrayBuffer());
+    })();
     if (this.cache.size > 30) this.cache.clear();
-    this.cache.set(texto, j);
-    return j as { audio: string; alineacion: Alineacion | null };
+    this.cache.set(texto, p);
+    p.catch(() => this.cache.delete(texto));
+    return p;
   }
 
   /** Genera de antemano frases fijas (saludo) para que salgan sin espera. */
@@ -135,14 +144,12 @@ export class VozElevenLabs implements MotorVoz {
     this.callar();
     const miTurno = ++this.turno;
     const ctx = audioCtx();
-    let datos: { audio: string; alineacion: Alineacion | null };
     let buf: AudioBuffer;
     try {
       if (!ctx) throw new Error("sin AudioContext");
-      datos = await this.pedir(texto);
-      buf = await ctx.decodeAudioData(base64ABuffer(datos.audio));
+      buf = await this.pedir(texto);
     } catch (e) {
-      console.warn("[ANA] ElevenLabs no respondió, uso la voz del navegador", e);
+      console.warn("[voz] ElevenLabs no respondió, uso la voz del navegador", e);
       if (miTurno !== this.turno) return;
       return this.respaldo.hablar(texto);
     }
@@ -154,18 +161,16 @@ export class VozElevenLabs implements MotorVoz {
     src.connect(an);
     an.connect(ctx.destination);
     this.fuente = src;
-    const inicio = ctx.currentTime + 0.03;
-    if (datos.alineacion?.characters?.length) iniciarBocaAlineada(datos.alineacion, () => ctx.currentTime - inicio, an);
-    else iniciarBocaAudio(an);
+    iniciarPulsoAudio(an);
     return new Promise((resolve) => {
       src.onended = () => {
         if (this.fuente === src) {
           this.fuente = null;
-          detenerBoca();
+          detenerPulso();
         }
         resolve();
       };
-      src.start(inicio);
+      src.start(ctx.currentTime + 0.03);
     });
   }
 
@@ -181,7 +186,7 @@ export class VozElevenLabs implements MotorVoz {
         /* ya terminó */
       }
     }
-    detenerBoca();
+    detenerPulso();
   }
 }
 
@@ -214,7 +219,7 @@ export function escuchar(opts: { onParcial: (t: string) => void; onFinal: (t: st
     return () => {};
   }
   const r = new Clase();
-  r.lang = "es-VE";
+  r.lang = locale();
   r.interimResults = true;
   r.continuous = false;
   r.maxAlternatives = 1;
@@ -345,7 +350,7 @@ export function escucharGrabando(opts: {
       try {
         const f = new FormData();
         f.append("audio", new Blob(trozos, { type: rec.mimeType || "audio/webm" }), "voz.webm");
-        const res = await fetch("/api/stt", { method: "POST", body: f });
+        const res = await api("/api/stt", { method: "POST", body: f });
         const j = res.ok ? await res.json() : null;
         if (j?.texto) opts.onFinal(j.texto);
         else if (!res.ok) opts.onError("stt");

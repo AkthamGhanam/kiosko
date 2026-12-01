@@ -1,22 +1,29 @@
 @import "tailwindcss";
 
+/* Diseño neutro: grafito y luz. No hay colores de ninguna marca; lo propio de cada empresa
+   (su nombre, su asistente, su catálogo) llega como contenido desde su cuenta. */
 @theme {
-  --color-crema: #faf5ec;
-  --color-crema-2: #f3eadb;
-  --color-arena: #e7dac4;
-  --color-tinta: #2a1d15;
-  --color-tinta-2: #5c4a3d;
-  --color-paprika: #c2462b;
-  --color-paprika-2: #a53620;
-  --color-canela: #8b5a2b;
-  --color-hoja: #5f7d3a;
-  --color-oro: #e0a526;
+  --color-fondo: #09090b;
+  --color-fondo-2: #111113;
+  --color-panel: #18181b;
+  --color-panel-2: #222226;
+  --color-linea: #2c2c31;
+  --color-texto: #f4f4f5;
+  --color-texto-2: #a1a1aa;
+  --color-texto-3: #71717a;
+  --color-claro: #fafafa;
+  --color-aviso: #fca5a5;
 
   --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Fraunces Variable", ui-serif, Georgia, serif;
 
   --animate-onda: onda 1s ease-in-out infinite;
   --animate-punto: punto 1.2s ease-in-out infinite;
+}
+
+:root {
+  /* color de las partículas del orbe, en R, G, B */
+  --color-orbe: 244, 244, 245;
+  color-scheme: dark;
 }
 
 @keyframes onda {
@@ -25,14 +32,14 @@
 }
 @keyframes punto {
   0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
-  40% { opacity: 1; transform: translateY(-4px); }
+  40% { opacity: 1; transform: translateY(-3px); }
 }
 
 html,
 body {
   height: 100%;
-  background: var(--color-crema);
-  color: var(--color-tinta);
+  background: var(--color-fondo);
+  color: var(--color-texto);
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -55,14 +62,18 @@ textarea {
   scrollbar-width: none;
 }
 
-/* textura sutil de papel kraft en el fondo de la escena */
+/* profundidad sutil detrás del orbe */
 .fondo-escena {
-  background:
-    radial-gradient(120% 80% at 50% 0%, #fffaf2 0%, #f6ecdc 55%, #ecdcc3 100%);
+  background: radial-gradient(90% 60% at 50% 38%, #17171a 0%, #0c0c0e 55%, var(--color-fondo) 100%);
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-claro);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,13 +1,12 @@
 import type { Metadata, Viewport } from "next";
-// Fuentes empaquetadas con npm: el kiosko no depende de internet para verse bien
+// Fuente empaquetada con npm: el kiosko no depende de internet para verse bien
 import "@fontsource-variable/plus-jakarta-sans";
-import "@fontsource-variable/fraunces";
 import "./globals.css";
-import { TIENDA } from "@/lib/config";
 
 export const metadata: Metadata = {
-  title: `${TIENDA.nombre} · Kiosko con ANA`,
-  description: "Kiosko de autoservicio con ANA, asistente virtual 3D",
+  title: "Kiosko",
+  description: "Kiosko de autoservicio con asistente de voz",
+  robots: { index: false, follow: false },
 };
 
 export const viewport: Viewport = {
@@ -15,7 +14,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  themeColor: "#faf5ec",
+  themeColor: "#09090b",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

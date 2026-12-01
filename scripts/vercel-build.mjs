@@ -1,7 +1,8 @@
 // Build para Vercel (o cualquier hosting sin disco persistente).
 // Si DATABASE_URL es Postgres (por ejemplo Neon, gratis desde el panel de Vercel),
-// se genera una copia del esquema con provider "postgresql", se crean las tablas
-// y se carga el catálogo sin pisar el stock existente. Con SQLite hace el build normal.
+// se genera una copia del esquema con provider "postgresql" y se crean las tablas que falten
+// (solo agrega: no borra datos de una base existente). Con SQLite hace el build normal.
+// El kiosko no carga ningún catálogo: cada cuenta trae el suyo desde ANA al iniciar sesión.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 
@@ -18,7 +19,6 @@ if (/^postgres(ql)?:\/\//.test(url)) {
   writeFileSync("prisma/postgres/schema.prisma", esquema);
   run("npx prisma generate --schema prisma/postgres/schema.prisma");
   run("npx prisma db push --skip-generate --schema prisma/postgres/schema.prisma");
-  run("npx tsx prisma/seed.ts");
 } else {
   if (process.env.VERCEL) {
     console.error("\nFalta una base Postgres: en Vercel ve a Storage → Create Database → Neon y vuelve a desplegar.\n");
