@@ -78,6 +78,14 @@ En lugar de un personaje, el asistente es una esfera de partículas dibujada en 
 
 Es neutro a propósito: luz sobre grafito, sin colores de marca. Respeta "reducir movimiento" del sistema. El código está en `components/orbe/Orbe.tsx`; el color sale de `--color-orbe` en `app/globals.css`.
 
+## Asesora 3D (solo voz, prototipo)
+
+En `/asesora` hay una segunda experiencia: una asesora 3D (React Three Fiber) que se atiende **solo hablando**. Cuando el cliente pide ver productos, ella se desplaza al tercio izquierdo y el catálogo aparece a su lado en tarjetas numeradas; "el segundo", "solo los negros", "muéstrame más" o "cierra" la manejan por voz. El LLM controla la pantalla con herramientas (function calling) validadas en el servidor, y la sesión se reinicia sola por inactividad o cuando la persona se va.
+
+- Probar sin cuenta ni claves: `npm run dev` y abrir `http://localhost:3000/asesora?demo=1&teclado=1`.
+- Con la sesión de la cuenta abierta en `/`, `/asesora` usa su catálogo, su asistente y su voz.
+- Arquitectura, riesgos del "cero toque" y puesta en marcha: [`docs/asesora/ARQUITECTURA.md`](docs/asesora/ARQUITECTURA.md). Máquina de estados y herramientas: [`docs/asesora/MAQUINA_DE_ESTADOS.md`](docs/asesora/MAQUINA_DE_ESTADOS.md). System prompt: [`docs/asesora/SYSTEM_PROMPT.md`](docs/asesora/SYSTEM_PROMPT.md).
+
 ## Instalación
 
 Requisitos: Node.js 20 o superior. Para la voz, Chrome o Edge.
