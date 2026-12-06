@@ -114,6 +114,14 @@ Es neutro a propósito: luz sobre grafito, sin colores de marca, salvo que la em
 
 La empresa puede cambiarlo por un **personaje 3D** (`components/avatar/Avatar.tsx`): un modelo VRM dibujado con three.js que respira, parpadea, sigue con la mirada y mueve la boca con el volumen real de la voz. Viene uno incluido (`public/models/ana.vrm`, "Vivi", licencia CC0) y admite la dirección `https` de un `.vrm` propio. three.js solo se descarga en los kioskos que lo usan, y si el modelo no carga o el equipo no tiene WebGL se muestra el orbe. También se puede dejar el kiosko **sin personaje** (`components/Personaje.tsx` decide cuál va).
 
+## Asesora 3D (solo voz, prototipo)
+
+En `/asesora` hay una segunda experiencia: una asesora 3D (React Three Fiber) que se atiende **solo hablando**. Cuando el cliente pide ver productos, ella se desplaza al tercio izquierdo y el catálogo aparece a su lado en tarjetas numeradas; "el segundo", "solo los negros", "muéstrame más" o "cierra" la manejan por voz. El LLM controla la pantalla con herramientas (function calling) validadas en el servidor, y la sesión se reinicia sola por inactividad o cuando la persona se va.
+
+- Probar sin cuenta ni claves: `npm run dev` y abrir `http://localhost:3000/asesora?demo=1&teclado=1`.
+- Con la sesión de la cuenta abierta en `/`, `/asesora` usa su catálogo, su asistente y su voz.
+- Arquitectura, riesgos del "cero toque" y puesta en marcha: [`docs/asesora/ARQUITECTURA.md`](docs/asesora/ARQUITECTURA.md). Máquina de estados y herramientas: [`docs/asesora/MAQUINA_DE_ESTADOS.md`](docs/asesora/MAQUINA_DE_ESTADOS.md). System prompt: [`docs/asesora/SYSTEM_PROMPT.md`](docs/asesora/SYSTEM_PROMPT.md).
+
 ## Instalación
 
 Requisitos: Node.js 20 o superior. Para la voz, Chrome o Edge.
