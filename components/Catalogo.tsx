@@ -33,7 +33,7 @@ export function Catalogo() {
       {categorias.length > 2 && (
         <div className="sin-scroll flex gap-2 overflow-x-auto px-5 pb-3 pt-1">
           {categorias.map((c) => (
-            <button key={c} onClick={() => setCat(c)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm font-medium transition-colors ${cat === c ? "text-fondo" : "border border-linea text-texto-2"}`}>
+            <button key={c} onClick={() => setCat(c)} className={`relative shrink-0 rounded-full px-4 py-2 text-sm font-medium transition-colors ${cat === c ? "text-sobre" : "border border-linea text-texto-2"}`}>
               {cat === c && <motion.span layoutId="chip" className="absolute inset-0 rounded-full bg-claro" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
               <span className="relative">{c === TODAS ? tx.todo : c}</span>
             </button>
@@ -65,7 +65,7 @@ export function Catalogo() {
                 <div className="flex items-start justify-between gap-2">
                   <Inicial nombre={p.nombre} className="h-10 w-10 text-base" />
                   {c ? (
-                    <span className="tabular rounded-full bg-claro px-2 py-0.5 text-[0.68rem] font-semibold text-fondo">{formatoCantidad(c, p.unidad)}</span>
+                    <span className="tabular rounded-full bg-claro px-2 py-0.5 text-[0.68rem] font-semibold text-sobre">{formatoCantidad(c, p.unidad)}</span>
                   ) : agotado ? (
                     <span className="rounded-full border border-linea px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wide text-texto-3">{tx.agotado}</span>
                   ) : poco ? (

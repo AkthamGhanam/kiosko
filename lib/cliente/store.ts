@@ -2,7 +2,8 @@
 // Estado global mínimo del kiosko (sin dependencias): useSyncExternalStore.
 import { useSyncExternalStore } from "react";
 import { PERFIL_NEUTRO } from "../ana/perfil";
-import type { EstadoAsistente, FacturaCliente, Fase, ItemCarrito, Mensaje, Pantalla, Perfil, ProductoCliente } from "./tipos";
+import { PERSONALIZACION_NEUTRA } from "../personalizacion";
+import type { EstadoAsistente, FacturaCliente, Fase, ItemCarrito, Mensaje, Pantalla, Perfil, Personalizacion, ProductoCliente } from "./tipos";
 
 export type EstadoKiosko = {
   pantalla: Pantalla;
@@ -10,6 +11,8 @@ export type EstadoKiosko = {
   correo: string;
   /** cómo es y cómo habla el asistente de esa cuenta, y qué sabe de su empresa */
   perfil: Perfil;
+  /** fondo, personaje, voz y textos que la empresa eligió para su kiosko */
+  personalizacion: Personalizacion;
   productos: ProductoCliente[];
   /** false: no se pudo hablar con ANA y se usa la última copia de los datos */
   conectado: boolean;
@@ -55,6 +58,7 @@ const inicial: EstadoKiosko = {
   pantalla: "cargando",
   correo: "",
   perfil: PERFIL_NEUTRO,
+  personalizacion: PERSONALIZACION_NEUTRA,
   productos: [],
   conectado: true,
   sinInventario: false,

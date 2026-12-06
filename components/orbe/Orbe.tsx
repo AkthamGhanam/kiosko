@@ -83,10 +83,16 @@ function crearNube(): Nube {
 
 const acercar = (actual: number, objetivo: number, rapidez: number, dt: number) => actual + (objetivo - actual) * (1 - Math.exp(-rapidez * dt));
 
-export function Orbe({ estado, className = "" }: { estado: EstadoAsistente; className?: string }) {
+/**
+ * `escala`: tamaño dentro de su espacio (1 = normal). El color sale de --color-orbe, que la empresa
+ * puede cambiar en su panel; se vuelve a leer cada medio segundo, así el cambio llega sin recargar.
+ */
+export function Orbe({ estado, escala = 1, className = "" }: { estado: EstadoAsistente; escala?: number; className?: string }) {
   const lienzo = useRef<HTMLCanvasElement>(null);
   const estadoRef = useRef(estado);
   estadoRef.current = estado;
+  const escalaRef = useRef(escala);
+  escalaRef.current = escala;
 
   useEffect(() => {
     const canvas = lienzo.current;
@@ -121,7 +127,9 @@ export function Orbe({ estado, className = "" }: { estado: EstadoAsistente; clas
     observador.observe(canvas);
     medir();
 
-    const color = getComputedStyle(canvas).getPropertyValue("--color-orbe").trim() || "244, 244, 245";
+    const leerColor = () => getComputedStyle(canvas).getPropertyValue("--color-orbe").trim() || "244, 244, 245";
+    let color = leerColor();
+    const vigilarColor = setInterval(() => (color = leerColor()), 500);
 
     const pintar = (ahora: number) => {
       raf = requestAnimationFrame(pintar);
@@ -147,7 +155,7 @@ export function Orbe({ estado, className = "" }: { estado: EstadoAsistente; clas
 
       const centroX = ancho / 2;
       const centroY = alto / 2;
-      const medida = Math.min(ancho, alto * 1.08) * 0.31;
+      const medida = Math.min(ancho, alto * 1.08) * 0.31 * escalaRef.current;
       base = base ? acercar(base, medida, 7, dt) : medida;
       const radioBase = base * p.radio;
       const camara = 3.4; // distancia de la cámara en radios: da la perspectiva
@@ -231,6 +239,7 @@ export function Orbe({ estado, className = "" }: { estado: EstadoAsistente; clas
 
     return () => {
       cancelAnimationFrame(raf);
+      clearInterval(vigilarColor);
       observador.disconnect();
     };
   }, []);

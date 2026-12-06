@@ -29,7 +29,7 @@ export function BarraEntrada() {
         enterKeyHint="send"
         aria-label="Escribe el pedido"
       />
-      <motion.button whileTap={{ scale: 0.92 }} type="submit" disabled={!texto.trim()} aria-label="Enviar" className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-claro text-fondo disabled:opacity-30">
+      <motion.button whileTap={{ scale: 0.92 }} type="submit" disabled={!texto.trim()} aria-label="Enviar" className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-claro text-sobre disabled:opacity-30">
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M5 12h14M13 6l6 6-6 6" />
         </svg>

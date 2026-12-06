@@ -64,6 +64,12 @@ function aSesion(datos: Record<string, unknown>, token: string): Sesion {
   return { cuenta: claveDeLaCuenta(datos), uid: String(datos.sub), correo: String(datos.email ?? ""), token };
 }
 
+/** Sesión a partir de un ID token suelto (el que manda el panel de ANA en la cabecera Authorization), o null. */
+export async function sesionDeToken(token: string): Promise<Sesion | null> {
+  const datos = token ? await verificarToken(token) : null;
+  return datos ? aSesion(datos, token) : null;
+}
+
 /** Sesión de la petición actual, o null si no hay una válida. */
 export async function sesionActual(): Promise<Sesion | null> {
   const token = (await cookies()).get(COOKIE_TOKEN)?.value;

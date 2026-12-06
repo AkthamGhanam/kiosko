@@ -20,10 +20,11 @@ Vercel publica la rama `main` en **https://kiosko-eta.vercel.app** (Postgres de 
 
 Ponerlo a funcionar en un local:
 
-1. Abre esa dirección en la pantalla del local, en Chrome o Edge. Desde el panel de ANA se llega con *Conexiones → Kiosko → Abrir kiosko*.
+1. Abre esa dirección en la pantalla del local, en Chrome o Edge. Desde el panel de ANA se llega con *Empresa → Kiosko → Abrir kiosko*.
 2. Inicia sesión con el correo y la contraseña del panel. Se hace una sola vez por equipo.
 3. Toca la pantalla y permite el micrófono cuando el navegador lo pida.
 4. Deja el navegador en pantalla completa (o en modo kiosko), para que no se vean la barra de direcciones ni las pestañas.
+5. En otra pantalla (cocina o mostrador) abre **`/pedidos`** con la misma cuenta: es la [pantalla de pedidos](#pantalla-de-pedidos-pedidos). El panel de ANA la enlaza en *Conexiones → Kiosko*.
 
 ## Qué sale de cada cuenta
 
@@ -45,6 +46,28 @@ Una cuenta recién creada, sin ficha ni inventario, entra igual: el asistente se
 
 Los cambios hechos en el panel de ANA llegan solos al kiosko en un minuto como mucho (`ANA_SINCRONIZAR_SEGUNDOS`), sin recargar la página.
 
+### Personalización del kiosko (Empresa → Kiosko en el panel)
+
+Además de lo que sale de la ficha, cada empresa cambia desde su panel cómo se ve, suena y habla **su** kiosko, sin tocar al asistente del chat ni de sus otros canales. Cada parte es independiente y lo que queda sin tocar usa lo del asistente o el diseño neutro:
+
+| Parte | Qué se puede cambiar |
+|---|---|
+| Fondo | Degradado, color liso o una imagen propia (con un velo para que el texto se lea). Con un color de fondo propio, los paneles, las líneas y el texto se calculan solos para que siempre haya contraste, también con fondos claros |
+| Color de los botones | El de los botones principales y lo que resalta |
+| Personaje | El orbe (con su color y tamaño), un [personaje 3D](#el-personaje) (el incluido o un `.vrm` propio) o ninguno |
+| Voz | La voz de ElevenLabs y la velocidad al hablar. Sin ElevenLabs, la velocidad se aplica a la voz del navegador |
+| Forma de comunicarse | Nombre, idioma, tono, trato, largo de las frases, saludo, despedida al cerrar el pedido e indicaciones solo para el kiosko |
+| Pantalla de inicio y comprobante | Bienvenida, texto del botón para empezar y datos de pago del comprobante |
+
+Se guarda en la base del kiosko, por cuenta (`lib/personalizacion.ts` valida y calcula los colores; `lib/personalizacionServidor.ts` guarda). El panel la lee y la escribe **directo en este servidor**, sin pasar por ANA-AI, con las rutas `/api/panel/*`: solo aceptan el token de Firebase de la sesión del panel en `Authorization: Bearer` (nunca cookies), la cuenta sale del token y responden con CORS abierto. Un cambio guardado en el panel se ve en el kiosko en un minuto como mucho, sin recargar.
+
+| Ruta | Para qué |
+|---|---|
+| `GET` / `PUT /api/panel/personalizacion` | Leer y guardar la personalización (y la imagen de fondo: JPG, PNG o WebP de hasta 1,5 MB) |
+| `GET /api/panel/voces` | Voces de ElevenLabs disponibles en este kiosko |
+| `POST /api/panel/voz` | Muestra de voz para oírla antes de guardar |
+| `GET /api/panel/pedidos?desde=<ISO>&limite=<n>` | Últimos pedidos y lo vendido en el día, para *Conexiones → Kiosko* |
+
 ### Qué funciona hoy y qué depende de los otros repositorios
 
 El kiosko usa solo rutas que ANA-AI ya tiene, así que lo de la tabla de arriba funciona sin cambiar nada más. Lo que sigue depende de cambios en los otros dos repositorios:
@@ -53,21 +76,32 @@ El kiosko usa solo rutas que ANA-AI ya tiene, así que lo de la tabla de arriba 
 |---|---|---|
 | Que el panel no pise las existencias que descontó el kiosko | ANA-orb: el panel lee el inventario del servidor antes de guardar (versión que trae la tarjeta *Kiosko* en Conexiones) | Con un panel anterior, guardar el inventario después de una venta vuelve a escribir las existencias viejas |
 | Descontar existencias por producto, sin leer y reescribir el inventario | ANA-AI: ruta `POST /inventario/descontar/<cuenta>` | El kiosko lee el inventario, resta lo vendido y lo guarda completo |
-| Ver los pedidos del kiosko en el panel y que ANA sepa cuánto se vendió | ANA-AI: rutas `/kiosko/pedidos/<cuenta>` | Los pedidos se ven en `/admin` de este kiosko |
-| Datos de pago en el comprobante, saludo y voz propios del kiosko | ANA-AI: bloque `kiosko` en la ficha (el panel ya lo envía) | El comprobante pide pagar en caja con el número de orden; saluda con el saludo del asistente; todas las cuentas usan la voz de `ELEVENLABS_VOICE_ID` |
+| Que ANA (el asistente del chat) sepa cuánto se vendió en el kiosko | ANA-AI: rutas `/kiosko/pedidos/<cuenta>` | Los pedidos se ven en el panel (*Conexiones → Kiosko*, que los lee de este kiosko), en `/pedidos` y en `/admin` |
 
 Cuando ANA-AI tenga esas rutas, este kiosko necesita un cambio pequeño para usarlas (hoy no las llama).
+
+La personalización y los pedidos que muestra el panel **no dependen de ANA-AI**: el panel habla directo con este kiosko. Hace falta que el panel publicado sea la versión que trae *Empresa → Kiosko* y que su `KIOSKO_POR_DEFECTO` apunte al kiosko que tiene estas rutas.
 
 ## Sesión: una cuenta por kiosko
 
 - Se entra con **el mismo correo y contraseña del panel de ANA** (Firebase Authentication, mismo proyecto). No hay registro.
 - La sesión queda abierta en ese equipo y se renueva sola; si la cuenta se desactiva o cambia de contraseña, el kiosko vuelve a la pantalla de acceso (en una hora como máximo).
 - Los tokens viajan en cookies `httpOnly`: la página nunca los ve. El servidor verifica la firma del token en cada petición y saca de él la cuenta (`cuenta_<uid>`, o el claim `empresa` si varias cuentas comparten una empresa), con el mismo criterio que ANA-AI. **Ninguna ruta acepta la cuenta desde el navegador**, así que una cuenta no puede leer ni tocar productos, pedidos ni voz de otra.
-- **Modo gestión:** mantén pulsado 1 segundo el nombre de la empresa (arriba a la izquierda). Pide la contraseña de la cuenta y permite actualizar los datos, ver los pedidos (`/admin`) o cerrar la sesión. Un cliente no puede sacar al kiosko de la cuenta.
+- **Modo gestión:** mantén pulsado 1 segundo el nombre de la empresa (arriba a la izquierda). Pide la contraseña de la cuenta y permite actualizar los datos, abrir la pantalla de pedidos (`/pedidos`) o el historial (`/admin`), o cerrar la sesión. Un cliente no puede sacar al kiosko de la cuenta.
 
-## El orbe
+## Pantalla de pedidos (`/pedidos`)
 
-En lugar de un personaje, el asistente es una esfera de partículas dibujada en un `<canvas>` (sin librerías 3D). Tiene cuatro estados y pasa de uno a otro sin saltos:
+Una pantalla solo para los pedidos, como las de un restaurante de comida rápida. Se abre en otra pantalla del local con la misma cuenta y queda fija: no pide contraseña de gestión ni muestra el kiosko.
+
+- **Vista del personal:** dos columnas, *En preparación* y *Listos para retirar*. Cada pedido entra al momento con su número, lo que lleva y cuánto hace que se pidió. Un toque lo pasa a *Listo* y otro a *Entregado* (sale de la pantalla); cada cambio se puede deshacer unos segundos.
+- **Vista para clientes** (`/pedidos?publico=1`, o el botón de la cabecera): solo los números de orden, en grande, para una pantalla de cara al público.
+- Se actualiza sola (aviso en vivo y un refresco cada pocos segundos), usa el fondo y los colores de la personalización de la cuenta y un pedido que nadie marca deja de mostrarse a las 12 horas.
+
+El estado vive en `Pedido.estado` (`confirmado` → `listo` → `entregado`); la lógica está en `lib/tablero.ts` y la pantalla en `components/pedidos/PantallaPedidos.tsx`.
+
+## El personaje
+
+Por defecto el asistente es **el orbe**: una esfera de partículas dibujada en un `<canvas>` (sin librerías 3D). Tiene cuatro estados y pasa de uno a otro sin saltos:
 
 | Estado | Qué hace |
 |---|---|
@@ -76,7 +110,9 @@ En lugar de un personaje, el asistente es una esfera de partículas dibujada en 
 | Pensando | Gira más rápido y una banda de luz la recorre de polo a polo |
 | Hablando | Se expande con cada sílaba, siguiendo el volumen real de la voz |
 
-Es neutro a propósito: luz sobre grafito, sin colores de marca. Respeta "reducir movimiento" del sistema. El código está en `components/orbe/Orbe.tsx`; el color sale de `--color-orbe` en `app/globals.css`.
+Es neutro a propósito: luz sobre grafito, sin colores de marca, salvo que la empresa elija los suyos. Respeta "reducir movimiento" del sistema. El código está en `components/orbe/Orbe.tsx`; el color sale de `--color-orbe`.
+
+La empresa puede cambiarlo por un **personaje 3D** (`components/avatar/Avatar.tsx`): un modelo VRM dibujado con three.js que respira, parpadea, sigue con la mirada y mueve la boca con el volumen real de la voz. Viene uno incluido (`public/models/ana.vrm`, "Vivi", licencia CC0) y admite la dirección `https` de un `.vrm` propio. three.js solo se descarga en los kioskos que lo usan, y si el modelo no carga o el equipo no tiene WebGL se muestra el orbe. También se puede dejar el kiosko **sin personaje** (`components/Personaje.tsx` decide cuál va).
 
 ## Asesora 3D (solo voz, prototipo)
 
@@ -126,7 +162,7 @@ Todo está documentado en [`.env.example`](.env.example). Lo principal:
 | `ANA_DESCONTAR_INVENTARIO` | `0` para que el kiosko no escriba existencias en ANA. |
 | `ANA_SIMULADOR_URL` | Usa la ANA simulada en lugar de los servicios reales. |
 | `GROQ_API_KEY`, `GEMINI_API_KEY`, `LLM_PROVEEDORES` | IA del asistente (Groq, respaldo Gemini, respaldo local). |
-| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Voz de mejor calidad para hablar y transcribir. |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Voz de mejor calidad para hablar y transcribir. `ELEVENLABS_VOICE_ID` es la voz de las cuentas que no eligieron una en su panel. |
 | `NEXT_PUBLIC_MIN_GRAMOS` | Lo mínimo que se vende de un producto por kilo o litro (100). |
 
 Las claves solo se leen en el servidor y las rutas de voz e IA exigen sesión: nadie de fuera puede gastarlas.
@@ -167,10 +203,15 @@ Decisiones importantes:
 ### Estructura
 
 ```
-app/                 páginas y API (kiosko en /, pedidos de la cuenta en /admin)
+app/                 páginas y API (kiosko en /, pantalla de pedidos en /pedidos, historial en /admin)
+app/api/panel/       lo que usa el panel de ANA: personalización, voces y pedidos (token Bearer + CORS)
 middleware.ts        renueva la sesión antes de que caduque
 components/          interfaz del kiosko, acceso, comprobante, modo gestión y panel
 components/orbe/     el orbe del asistente
+components/avatar/   el personaje 3D (VRM)
+components/pedidos/  la pantalla de pedidos
+lib/personalizacion.ts   personalización de cada cuenta: validación, perfil del kiosko y colores
+lib/tablero.ts       estados de los pedidos y lo que ve el panel
 lib/ana/             conexión con ANA: sesión (Firebase), ficha → perfil, inventario, sincronización
 lib/agente/          asistente: prompt por cuenta, herramientas, intérprete local
 lib/unidades.ts      unidades de venta y conversión de cantidades
@@ -179,7 +220,7 @@ lib/interpretar.ts   parser de pedidos en español (no conoce ningún catálogo)
 lib/cliente/         estado, orquestación de la experiencia, voz y pulso del orbe
 prisma/              esquema y migraciones
 scripts/ana-simulada.mjs   ANA simulada para probar y para las pruebas automáticas
-tests/               sesión, conexión con ANA, aislamiento entre cuentas, pedidos, parser y asistente
+tests/               sesión, conexión con ANA, aislamiento entre cuentas, pedidos, personalización, pantalla de pedidos, parser y asistente
 ```
 
 ## Voz
@@ -197,7 +238,7 @@ El intérprete local entiende cómo habla la gente: muletillas y palabras alarga
 
 - **Vercel + Postgres (Neon):** cada pull request tiene su vista previa y `main` es producción. `scripts/vercel-build.mjs` crea las tablas que falten. Solo agrega: las tablas del kiosko anterior (una sola tienda) siguen en el esquema, sin uso, para no borrar pedidos de una base existente. Cuando ya no hagan falta, se quitan del final de `prisma/schema.prisma`.
 - **Docker:** el `Dockerfile` guarda la base SQLite en `/data`; monta ahí un volumen.
-- Con varios servidores a la vez, el aviso en vivo de `/admin` (SSE) solo llega desde el servidor que registró el pedido; el panel igual se refresca cada 20 s.
+- Con varios servidores a la vez, el aviso en vivo de `/admin` y `/pedidos` (SSE) solo llega desde el servidor que registró el pedido; igual se refrescan solos cada pocos segundos.
 
 ## Pruebas
 

@@ -1,7 +1,9 @@
 @import "tailwindcss";
 
 /* Diseño neutro: grafito y luz. No hay colores de ninguna marca; lo propio de cada empresa
-   (su nombre, su asistente, su catálogo) llega como contenido desde su cuenta. */
+   (su nombre, su asistente, su catálogo) llega como contenido desde su cuenta.
+   Si la empresa personalizó su kiosko en el panel de ANA (fondo, colores, personaje), estas mismas
+   variables se cambian en <html> al cargar su cuenta: ver lib/personalizacion.ts y lib/cliente/tema.ts. */
 @theme {
   --color-fondo: #09090b;
   --color-fondo-2: #111113;
@@ -12,6 +14,8 @@
   --color-texto-2: #a1a1aa;
   --color-texto-3: #71717a;
   --color-claro: #fafafa;
+  /* texto sobre el color que resalta (botones principales) */
+  --color-sobre: #09090b;
   --color-aviso: #fca5a5;
 
   --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
@@ -62,9 +66,9 @@ textarea {
   scrollbar-width: none;
 }
 
-/* profundidad sutil detrás del orbe */
+/* profundidad sutil detrás del personaje; --escena es el fondo que eligió la empresa (color, degradado o imagen) */
 .fondo-escena {
-  background: radial-gradient(90% 60% at 50% 38%, #17171a 0%, #0c0c0e 55%, var(--color-fondo) 100%);
+  background: var(--escena, radial-gradient(90% 60% at 50% 38%, #17171a 0%, #0c0c0e 55%, var(--color-fondo) 100%));
 }
 
 .tabular {

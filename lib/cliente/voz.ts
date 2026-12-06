@@ -18,6 +18,13 @@ let idioma: Idioma = "es";
 export function fijarIdioma(i: Idioma) {
   idioma = i;
 }
+// Velocidad que la empresa eligió para su kiosko (0 = la normal). ElevenLabs la aplica en el servidor;
+// aquí solo cuenta para la voz del navegador, en la misma proporción.
+let velocidad = 0;
+export function fijarVelocidad(v: number) {
+  velocidad = v;
+}
+const VELOCIDAD_NORMAL = 1.15;
 const prefijo = () => (idioma === "auto" ? (typeof navigator !== "undefined" ? navigator.language.slice(0, 2).toLowerCase() : "es") : idioma);
 /** Región para el reconocimiento de voz del navegador: la del equipo si coincide con el idioma. */
 function locale() {
@@ -73,7 +80,7 @@ export class VozNavegador implements MotorVoz {
         const u = new SpeechSynthesisUtterance(parte);
         u.lang = this.voz?.lang ?? locale();
         if (this.voz) u.voice = this.voz;
-        u.rate = 1.08;
+        u.rate = Math.min(1.6, Math.max(0.6, 1.08 * ((velocidad || VELOCIDAD_NORMAL) / VELOCIDAD_NORMAL)));
         u.onstart = () => iniciarPulsoTexto(parte, u.rate);
         u.onboundary = (e) => resincronizarPulso(e.charIndex);
         u.onend = () => {

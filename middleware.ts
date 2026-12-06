@@ -11,7 +11,10 @@ export async function middleware(req: NextRequest) {
   // Las rutas que cambian algo (entrar, salir, pedir) solo se aceptan desde la propia página del kiosko:
   // otra web no puede iniciar o cerrar la sesión de este equipo ni registrar pedidos por él.
   const origen = req.headers.get("origin");
-  if (origen && req.method !== "GET" && req.method !== "HEAD" && req.nextUrl.pathname.startsWith("/api/")) {
+  // Excepción: /api/panel es para el panel de ANA, que vive en otro origen. Esas rutas no miran las cookies:
+  // exigen el token de la cuenta en la cabecera Authorization, que otra web no puede conseguir.
+  const ruta = req.nextUrl.pathname;
+  if (origen && req.method !== "GET" && req.method !== "HEAD" && ruta.startsWith("/api/") && !ruta.startsWith("/api/panel/")) {
     const anfitrion = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
     let mismo = false;
     try {
