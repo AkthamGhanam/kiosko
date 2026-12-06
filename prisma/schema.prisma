@@ -19,13 +19,33 @@ datasource db {
 }
 
 model Cuenta {
-  clave          String    @id
+  clave           String    @id
   /// Ficha de la empresa y del asistente ya normalizada (JSON, ver lib/ana/perfil.ts)
-  perfil         String    @default("{}")
-  sincronizadoEn DateTime? @map("sincronizado_en")
-  creadoEn       DateTime  @default(now()) @map("creado_en")
+  perfil          String    @default("{}")
+  /// Cómo quiere la empresa que se vea, suene y hable su kiosko (JSON, ver lib/personalizacion.ts).
+  /// No viene de ANA-AI: el panel la guarda aquí directamente (rutas /api/panel).
+  personalizacion String    @default("{}")
+  sincronizadoEn  DateTime? @map("sincronizado_en")
+  creadoEn        DateTime  @default(now()) @map("creado_en")
 
   @@map("kiosko_cuentas")
+}
+
+/// Imágenes que la empresa subió para su kiosko (hoy solo el fondo). Van aparte de la cuenta para
+/// no leerlas en cada petición.
+model ImagenCuenta {
+  cuenta   String
+  /// para qué es: "fondo"
+  uso      String
+  /// tipo MIME: image/jpeg, image/png o image/webp
+  tipo     String
+  datos    Bytes
+  /// cambia con cada imagen nueva: el navegador la guarda en caché por versión
+  version  String
+  creadoEn DateTime @default(now()) @map("creado_en")
+
+  @@id([cuenta, uso])
+  @@map("kiosko_imagenes")
 }
 
 model Producto {
@@ -109,31 +129,31 @@ model ConsultaNoEntendida {
 // ---------------------------------------------------------------------------------------------
 
 model ProductoAnterior {
-  id           Int                     @id @default(autoincrement())
-  slug         String                  @unique
-  nombre       String
+  id          Int                  @id @default(autoincrement())
+  slug        String               @unique
+  nombre      String
   /// Alias separados por coma: "dandy,mani dandy"
-  alias        String                  @default("")
-  categoria    String
+  alias       String               @default("")
+  categoria   String
   /// Precio por kilogramo en centavos (evita errores de coma flotante)
-  precioKg     Int                     @map("precio_kg_centavos")
-  stockGramos  Int                     @map("stock_gramos")
-  imagen       String
-  activo       Boolean                 @default(true)
-  creadoEn     DateTime                @default(now()) @map("creado_en")
-  items        ItemPedidoAnterior[]
-  movimientos  MovimientoAnterior[]
+  precioKg    Int                  @map("precio_kg_centavos")
+  stockGramos Int                  @map("stock_gramos")
+  imagen      String
+  activo      Boolean              @default(true)
+  creadoEn    DateTime             @default(now()) @map("creado_en")
+  items       ItemPedidoAnterior[]
+  movimientos MovimientoAnterior[]
 
   @@map("productos")
 }
 
 model PedidoAnterior {
-  id          Int                    @id @default(autoincrement())
-  estado      String                 @default("confirmado")
+  id          Int                  @id @default(autoincrement())
+  estado      String               @default("confirmado")
   /// voz | texto | tactil
-  canal       String                 @default("tactil")
-  totalCents  Int                    @map("total_centavos")
-  creadoEn    DateTime               @default(now()) @map("creado_en")
+  canal       String               @default("tactil")
+  totalCents  Int                  @map("total_centavos")
+  creadoEn    DateTime             @default(now()) @map("creado_en")
   items       ItemPedidoAnterior[]
   movimientos MovimientoAnterior[]
 
@@ -141,13 +161,13 @@ model PedidoAnterior {
 }
 
 model ItemPedidoAnterior {
-  id             Int      @id @default(autoincrement())
-  pedidoId       Int      @map("pedido_id")
-  productoId     Int      @map("producto_id")
-  nombreProducto String   @map("nombre_producto")
+  id             Int              @id @default(autoincrement())
+  pedidoId       Int              @map("pedido_id")
+  productoId     Int              @map("producto_id")
+  nombreProducto String           @map("nombre_producto")
   gramos         Int
-  precioKg       Int      @map("precio_kg_centavos")
-  subtotalCents  Int      @map("subtotal_centavos")
+  precioKg       Int              @map("precio_kg_centavos")
+  subtotalCents  Int              @map("subtotal_centavos")
   pedido         PedidoAnterior   @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   producto       ProductoAnterior @relation(fields: [productoId], references: [id])
 
@@ -155,16 +175,16 @@ model ItemPedidoAnterior {
 }
 
 model MovimientoAnterior {
-  id              Int      @id @default(autoincrement())
-  productoId      Int      @map("producto_id")
+  id              Int              @id @default(autoincrement())
+  productoId      Int              @map("producto_id")
   /// venta | reposicion | ajuste
   tipo            String
   /// Negativo en ventas, positivo en reposiciones
   gramos          Int
-  stockResultante Int      @map("stock_resultante")
-  pedidoId        Int?     @map("pedido_id")
+  stockResultante Int              @map("stock_resultante")
+  pedidoId        Int?             @map("pedido_id")
   nota            String?
-  creadoEn        DateTime @default(now()) @map("creado_en")
+  creadoEn        DateTime         @default(now()) @map("creado_en")
   producto        ProductoAnterior @relation(fields: [productoId], references: [id])
   pedido          PedidoAnterior?  @relation(fields: [pedidoId], references: [id])
 

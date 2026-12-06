@@ -39,7 +39,7 @@ export function TarjetaSugerencia() {
             <motion.button whileTap={{ scale: 0.97 }} onClick={rechazarSugerencia} className="h-12 rounded-xl border border-linea px-4 text-sm font-medium text-texto-2">
               {tx.noGracias}
             </motion.button>
-            <motion.button whileTap={{ scale: 0.97 }} onClick={aceptarSugerencia} className="flex h-12 flex-1 items-center justify-between rounded-xl bg-claro px-4 text-sm font-semibold text-fondo">
+            <motion.button whileTap={{ scale: 0.97 }} onClick={aceptarSugerencia} className="flex h-12 flex-1 items-center justify-between rounded-xl bg-claro px-4 text-sm font-semibold text-sobre">
               <span>{tx.agregarTodo}</span>
               <span className="tabular">{formatoTotales(totales(lineas))}</span>
             </motion.button>

@@ -9,10 +9,15 @@ import { avisarCambio } from "../eventos";
 import { ANA } from "./config";
 import { guardarInventario, productosDe, traerFicha, traerInventario, aNumero, type InventarioAna, type ProductoAna } from "./cliente";
 import { PERFIL_NEUTRO, perfilDesdeFicha, perfilGuardado, type Perfil } from "./perfil";
+import { perfilDelKiosko, type Personalizacion } from "../personalizacion";
+import { leerPersonalizacion } from "../personalizacionServidor";
 import type { Sesion } from "./sesion";
 
 export type EstadoCuenta = {
+  /** Perfil con el que atiende el kiosko: el del asistente de la cuenta con lo que cambió solo para el kiosko. */
   perfil: Perfil;
+  /** Lo que la empresa eligió para su kiosko en el panel (Empresa → Kiosko). */
+  personalizacion: Personalizacion;
   /** false si no se pudo hablar con ANA y se está usando la última copia guardada. */
   conectado: boolean;
   /** La cuenta existe en ANA pero todavía no cargó inventario. */
@@ -29,7 +34,9 @@ function enCola<T>(cuenta: string, tarea: () => Promise<T>): Promise<T> {
   return sigue;
 }
 
-const recientes = new Map<string, { en: number; estado: EstadoCuenta }>();
+/** Lo que viene de ANA (se reutiliza un rato). La personalización del kiosko no: se lee de la base cada vez. */
+type CopiaAna = { perfil: Perfil; conectado: boolean; sinInventario: boolean };
+const recientes = new Map<string, { en: number; estado: CopiaAna }>();
 
 /** Para las pruebas: olvida las copias en memoria. */
 export function olvidarCopias() {
@@ -41,6 +48,11 @@ export function olvidarCopias() {
  * Se reutiliza la última copia durante ANA_SINCRONIZAR_SEGUNDOS salvo que se pida `forzar`.
  */
 export async function sincronizar(sesion: Sesion, opciones: { forzar?: boolean } = {}): Promise<EstadoCuenta> {
+  const [copia, personalizacion] = await Promise.all([copiaDeAna(sesion, opciones), leerPersonalizacion(sesion.cuenta)]);
+  return { ...copia, perfil: perfilDelKiosko(copia.perfil, personalizacion), personalizacion };
+}
+
+async function copiaDeAna(sesion: Sesion, opciones: { forzar?: boolean }): Promise<CopiaAna> {
   const reciente = recientes.get(sesion.cuenta);
   if (!opciones.forzar && reciente && Date.now() - reciente.en < ANA.segundosCopia * 1000) return reciente.estado;
   return enCola(sesion.cuenta, async () => {
@@ -53,7 +65,7 @@ export async function sincronizar(sesion: Sesion, opciones: { forzar?: boolean }
   });
 }
 
-async function sincronizarAhora(sesion: Sesion): Promise<EstadoCuenta> {
+async function sincronizarAhora(sesion: Sesion): Promise<CopiaAna> {
   const { cuenta } = sesion;
   const [ficha, inventario] = await Promise.allSettled([traerFicha(sesion), traerInventario(sesion)]);
   const guardada = await prisma.cuenta.findUnique({ where: { clave: cuenta } });

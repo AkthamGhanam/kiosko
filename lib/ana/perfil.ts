@@ -26,6 +26,10 @@ export type Perfil = {
   vision: string;
   /** Redes y teléfono: { instagram: "@...", whatsapp: "..." } */
   canales: Record<string, string>;
+  /** Solo del kiosko (Empresa → Kiosko en el panel): lo que dice al cerrar el pedido, después del total. */
+  despedida: string;
+  /** Solo del kiosko: "breve" = una frase corta por respuesta; "normal" = hasta dos. */
+  largo: "breve" | "normal";
 };
 
 export const PERFIL_NEUTRO: Perfil = {
@@ -44,6 +48,8 @@ export const PERFIL_NEUTRO: Perfil = {
   valores: "",
   vision: "",
   canales: {},
+  despedida: "",
+  largo: "breve",
 };
 
 /** Los campos llegan como "['Profesional']", "None" o texto: se dejan en texto plano. */
@@ -106,6 +112,8 @@ export function perfilDesdeFicha(ficha: unknown): Perfil {
     valores: limpio(info.values),
     vision: limpio(info.vision),
     canales,
+    despedida: "",
+    largo: "breve",
   };
 }
 
@@ -141,13 +149,15 @@ export const idiomaVoz = (p: Perfil): string | undefined => (p.idioma === "auto"
 /** Frases fijas del kiosko en el idioma y el trato de la cuenta. */
 export function frases(p: Perfil) {
   const usted = p.trato === "usted";
+  // la despedida propia del kiosko se dice después del total
+  const cierre = (frase: string) => (p.despedida ? `${frase} ${p.despedida}` : frase);
   if (p.idioma === "en") {
     return {
       saludo: p.saludo || `Hi, I'm ${p.asistente}. What can I get you?`,
       otraVez: "Hi! What can I get you?",
       algoMas: "Anything else?",
       confirmar: "Done. Shall I confirm it?",
-      total: (t: string) => `All set, the total is ${t}. Your receipt is on screen.`,
+      total: (t: string) => cierre(`All set, the total is ${t}. Your receipt is on screen.`),
       sinConexion: "I lost the connection. Could you say that again?",
       noEscuche: "I didn't catch that. Could you repeat it?",
       sinMicrofono: "I can't use the microphone. Tap the products on the menu.",
@@ -164,7 +174,7 @@ export function frases(p: Perfil) {
       otraVez: "Olá! O que vai querer?",
       algoMas: "Mais alguma coisa?",
       confirmar: "Pronto. Confirmo o pedido?",
-      total: (t: string) => `Pronto, o total é ${t}. O comprovante está na tela.`,
+      total: (t: string) => cierre(`Pronto, o total é ${t}. O comprovante está na tela.`),
       sinConexion: "Perdi a conexão. Pode repetir?",
       noEscuche: "Não ouvi. Pode repetir?",
       sinMicrofono: "Não tenho acesso ao microfone. Toque nos produtos do menu.",
@@ -180,7 +190,7 @@ export function frases(p: Perfil) {
     otraVez: usted ? "¡Hola! ¿Qué desea llevar?" : "¡Hola! ¿Qué te gustaría llevar?",
     algoMas: "¿Algo más?",
     confirmar: usted ? "Listo. ¿Se lo confirmo?" : "Listo. ¿Te lo confirmo?",
-    total: (t: string) => `Listo, el total es ${t}. El comprobante sale en pantalla.`,
+    total: (t: string) => cierre(`Listo, el total es ${t}. El comprobante sale en pantalla.`),
     sinConexion: usted ? "Perdí la conexión. ¿Me lo repite?" : "Perdí la conexión. ¿Me lo repites?",
     noEscuche: usted ? "No le escuché. ¿Me lo repite?" : "No te escuché. ¿Me lo repites?",
     sinMicrofono: usted ? "No tengo acceso al micrófono. Toque los productos en el menú." : "No tengo acceso al micrófono. Toca los productos en el menú.",

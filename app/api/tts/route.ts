@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 
 const Body = z.object({ texto: z.string().trim().min(1).max(1200) });
 
-/** Voz del asistente (mp3), en el idioma de la cuenta. */
+/** Voz del asistente (mp3), en el idioma de la cuenta y con la voz que eligió para su kiosko. */
 export async function POST(req: Request) {
   const sesion = await exigirSesion();
   if (esRespuesta(sesion)) return sesion;
@@ -18,8 +18,8 @@ export async function POST(req: Request) {
   const body = Body.safeParse(await req.json().catch(() => null));
   if (!body.success) return NextResponse.json({ error: "Texto inválido" }, { status: 400 });
   try {
-    const { perfil } = await sincronizar(sesion);
-    const audio = await sintetizar(body.data.texto, idiomaVoz(perfil));
+    const { perfil, personalizacion } = await sincronizar(sesion);
+    const audio = await sintetizar(body.data.texto, idiomaVoz(perfil), personalizacion.voz);
     return new Response(audio, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("[TTS]", e);

@@ -15,8 +15,19 @@ export function configVoz() {
 }
 
 /** Devuelve el audio (mp3) de la frase. `idioma` es el de la cuenta ("es", "en", "pt"); sin él, ElevenLabs lo detecta. */
-export async function sintetizar(texto: string, idioma?: string): Promise<ArrayBuffer> {
-  const voz = env("ELEVENLABS_VOICE_ID", "9Ux14cxOYULytGFBVsW4");
+export type OpcionesVoz = {
+  /** voz de ElevenLabs que eligió la empresa para su kiosko ("" = la del kiosko) */
+  id?: string;
+  /** velocidad que eligió la empresa (0 = la del kiosko) */
+  velocidad?: number;
+};
+
+/** Voz y velocidad con las que habla el kiosko cuando la empresa no eligió otras. */
+export const vozPorDefecto = () => ({ id: env("ELEVENLABS_VOICE_ID", "9Ux14cxOYULytGFBVsW4"), velocidad: Number(env("ELEVENLABS_VELOCIDAD", "1.15")) || 1.15 });
+
+export async function sintetizar(texto: string, idioma?: string, opciones: OpcionesVoz = {}): Promise<ArrayBuffer> {
+  const defecto = vozPorDefecto();
+  const voz = opciones.id || defecto.id;
   const res = await fetch(`${EL}/text-to-speech/${encodeURIComponent(voz)}?output_format=mp3_44100_128`, {
     method: "POST",
     headers: { "xi-api-key": env("ELEVENLABS_API_KEY"), "Content-Type": "application/json" },
@@ -24,12 +35,39 @@ export async function sintetizar(texto: string, idioma?: string): Promise<ArrayB
       text: textoParaVoz(texto, idioma ?? "es").slice(0, 800),
       model_id: env("ELEVENLABS_MODEL", "eleven_flash_v2_5"),
       ...(idioma ? { language_code: idioma } : {}),
-      voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true, speed: Number(env("ELEVENLABS_VELOCIDAD", "1.15")) },
+      voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true, speed: opciones.velocidad || defecto.velocidad },
     }),
     signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new Error(`ElevenLabs TTS ${res.status}: ${(await res.text()).slice(0, 200)}`);
   return res.arrayBuffer();
+}
+
+export type VozDisponible = { id: string; nombre: string; detalle: string; muestra: string };
+
+/**
+ * Voces de la biblioteca de ElevenLabs del kiosko, para que la empresa elija la suya en el panel.
+ * Lista vacía si no hay clave o si la clave no tiene permiso para leer las voces (entonces el panel
+ * deja escribir el ID a mano).
+ */
+export async function listarVoces(): Promise<VozDisponible[]> {
+  if (!env("ELEVENLABS_API_KEY")) return [];
+  try {
+    const res = await fetch(`${EL}/voices`, { headers: { "xi-api-key": env("ELEVENLABS_API_KEY") }, signal: AbortSignal.timeout(10000), cache: "no-store" });
+    if (!res.ok) return [];
+    const j = (await res.json()) as { voices?: { voice_id?: string; name?: string; preview_url?: string; labels?: Record<string, string> }[] };
+    return (j.voices ?? [])
+      .filter((v) => v.voice_id && v.name)
+      .map((v) => ({
+        id: String(v.voice_id),
+        nombre: String(v.name),
+        detalle: [v.labels?.gender, v.labels?.accent, v.labels?.age, v.labels?.description].filter(Boolean).join(" · "),
+        muestra: v.preview_url ?? "",
+      }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+  } catch {
+    return [];
+  }
 }
 
 /** Quita marcas de ruido ("(música)", "[risas]") y descarta transcripciones vacías. */

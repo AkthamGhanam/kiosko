@@ -59,7 +59,7 @@ export function PanelAdmin() {
     return (
       <Centro>
         <p className="text-sm text-texto-2">Este kiosko no tiene una sesión abierta.</p>
-        <a href="/" className="mt-4 inline-flex h-11 items-center rounded-xl bg-claro px-5 text-sm font-semibold text-fondo">
+        <a href="/" className="mt-4 inline-flex h-11 items-center rounded-xl bg-claro px-5 text-sm font-semibold text-sobre">
           Ir al kiosko
         </a>
       </Centro>
@@ -77,7 +77,10 @@ export function PanelAdmin() {
             <span className={`h-1.5 w-1.5 rounded-full ${conectado ? "bg-claro" : "bg-texto-3"}`} />
             {conectado ? "En vivo" : "Reconectando…"}
           </span>
-          <a href="/" className="rounded-full bg-claro px-4 py-1.5 text-sm font-semibold text-fondo">
+          <a href="/pedidos" className="rounded-full border border-linea px-4 py-1.5 text-sm font-semibold text-texto">
+            Pantalla de pedidos
+          </a>
+          <a href="/" className="rounded-full bg-claro px-4 py-1.5 text-sm font-semibold text-sobre">
             Ir al kiosko
           </a>
         </div>
@@ -206,7 +209,7 @@ function PedirClave({ alEntrar }: { alEntrar: () => Promise<void> }) {
         <p role="alert" className={`min-h-5 text-sm text-aviso ${aviso ? "" : "invisible"}`}>
           {aviso ?? "."}
         </p>
-        <button type="submit" disabled={ocupado} className="h-12 rounded-xl bg-claro text-sm font-semibold text-fondo disabled:opacity-50">
+        <button type="submit" disabled={ocupado} className="h-12 rounded-xl bg-claro text-sm font-semibold text-sobre disabled:opacity-50">
           {ocupado ? "Comprobando…" : "Continuar"}
         </button>
         <a href="/" className="mt-1 text-center text-sm text-texto-2">

@@ -1,7 +1,8 @@
 import type { Total } from "../dinero";
 import type { Perfil } from "../ana/perfil";
+import type { Personalizacion } from "../personalizacion";
 
-export type { Perfil, Total };
+export type { Perfil, Personalizacion, Total };
 
 export type ProductoCliente = {
   id: number;
@@ -40,6 +41,8 @@ export type ConfigVoz = { tts: "elevenlabs" | "navegador"; stt: "elevenlabs" | "
 export type DatosCuenta = {
   correo: string;
   perfil: Perfil;
+  /** cómo personalizó la empresa su kiosko en el panel de ANA */
+  personalizacion: Personalizacion;
   conectado: boolean;
   sinInventario: boolean;
   productos: ProductoCliente[];

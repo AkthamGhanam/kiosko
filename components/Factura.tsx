@@ -10,6 +10,8 @@ import { formatoCantidad, unidadCorta } from "@/lib/unidades";
 export function Factura() {
   const f = useKiosko((e) => e.factura);
   const empresa = useKiosko((e) => e.perfil.empresa);
+  // cómo se paga: lo que la empresa escribió para su kiosko; si no, pagar en caja con el número de orden
+  const pago = useKiosko((e) => e.personalizacion.textos.pago);
   const tx = useTextos();
   const region = useRegion();
   if (!f) return null;
@@ -82,8 +84,8 @@ export function Factura() {
             <span className="text-xs font-semibold uppercase tracking-[0.25em] text-texto-3">{tx.total}</span>
             <span className="tabular text-3xl font-semibold tracking-tight">{formatoTotales(f.totales)}</span>
           </div>
-          <p className="mt-3 text-sm text-texto-2">{tx.pagarEnCaja}</p>
-          <motion.button whileTap={{ scale: 0.98 }} onClick={() => void nuevoPedido()} className="mt-5 h-14 w-full rounded-2xl bg-claro text-base font-semibold text-fondo">
+          <p className="mt-3 max-h-28 overflow-y-auto whitespace-pre-line text-sm text-texto-2">{pago || tx.pagarEnCaja}</p>
+          <motion.button whileTap={{ scale: 0.98 }} onClick={() => void nuevoPedido()} className="mt-5 h-14 w-full rounded-2xl bg-claro text-base font-semibold text-sobre">
             {tx.nuevoPedido}
           </motion.button>
         </div>

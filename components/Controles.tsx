@@ -19,7 +19,7 @@ export function BotonMicrofono({ pequeno = false }: { pequeno?: boolean }) {
       onClick={iniciarEscucha}
       aria-label={escuchando ? tx.dejarDeEscuchar : tx.hablar}
       aria-pressed={escuchando}
-      className={`relative grid ${tam} shrink-0 place-items-center rounded-full transition-colors duration-300 ${escuchando ? "bg-claro text-fondo" : "border border-linea bg-panel text-texto"}`}
+      className={`relative grid ${tam} shrink-0 place-items-center rounded-full transition-colors duration-300 ${escuchando ? "bg-claro text-sobre" : "border border-linea bg-panel text-texto"}`}
     >
       {escuchando && <motion.span className="absolute inset-0 rounded-full border border-claro" animate={{ scale: [1, 1.55], opacity: [0.5, 0] }} transition={{ duration: 1.4, repeat: Infinity, ease: "easeOut" }} />}
       <svg viewBox="0 0 24 24" className={`relative ${pequeno ? "h-5 w-5" : "h-8 w-8"}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
