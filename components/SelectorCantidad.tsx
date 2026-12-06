@@ -66,7 +66,7 @@ export function SelectorCantidad({ producto, onCerrar }: { producto: ProductoCli
 
             <div className="mt-5 flex gap-2">
               {regla.rapidos.map((r) => (
-                <button key={r} onClick={() => setCantidad(r)} className={`tabular flex-1 rounded-xl py-3 text-sm font-semibold transition-colors ${cantidad === r ? "bg-claro text-fondo" : "border border-linea text-texto-2"}`}>
+                <button key={r} onClick={() => setCantidad(r)} className={`tabular flex-1 rounded-xl py-3 text-sm font-semibold transition-colors ${cantidad === r ? "bg-claro text-sobre" : "border border-linea text-texto-2"}`}>
                   {formatoCantidad(r, producto.unidad)}
                 </button>
               ))}
@@ -86,7 +86,7 @@ export function SelectorCantidad({ producto, onCerrar }: { producto: ProductoCli
                   agregarTactil(producto, cantidad);
                   onCerrar();
                 }}
-                className="h-14 flex-[2] rounded-2xl bg-claro text-base font-semibold text-fondo transition-opacity disabled:opacity-40"
+                className="h-14 flex-[2] rounded-2xl bg-claro text-base font-semibold text-sobre transition-opacity disabled:opacity-40"
               >
                 {tx.agregar}
               </button>

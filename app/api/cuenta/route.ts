@@ -9,7 +9,8 @@ export const runtime = "nodejs";
 
 /**
  * Todo lo que el kiosko muestra de la cuenta que inició sesión: el perfil de su asistente y de su
- * empresa, y su catálogo. Sale de lo que esa cuenta cargó en ANA. Con ?forzar=1 se vuelve a pedir ya.
+ * empresa, su catálogo (lo que esa cuenta cargó en ANA) y cómo personalizó su kiosko en el panel.
+ * Con ?forzar=1 se vuelve a pedir ya.
  */
 export async function GET(req: Request) {
   const sesion = await exigirSesion();
@@ -20,6 +21,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     correo: sesion.correo,
     perfil: estado.perfil,
+    personalizacion: estado.personalizacion,
     conectado: estado.conectado,
     sinInventario: estado.sinInventario,
     productos: await listarProductos(sesion.cuenta),

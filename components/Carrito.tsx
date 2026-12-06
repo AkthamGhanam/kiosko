@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import { fijar, useKiosko } from "@/lib/cliente/store";
 import { cambiarCantidad, confirmarTactil } from "@/lib/cliente/orquestador";
 import { useTextos } from "@/lib/cliente/textos";
+import { rgbTexto } from "@/lib/cliente/tema";
 import { formatoDinero, formatoTotales, subtotalCents, totales } from "@/lib/dinero";
 import { formatoCantidad, reglaDe, unidadCorta } from "@/lib/unidades";
 
@@ -17,6 +18,7 @@ export function Carrito({ ocultarVacio = false }: { ocultarVacio?: boolean }) {
   const tx = useTextos();
   const setAbierto = (v: boolean | ((a: boolean) => boolean)) => fijar((e) => ({ carritoAbierto: typeof v === "function" ? v(e.carritoAbierto) : v }));
   const pulso = useAnimationControls();
+  const luz = rgbTexto(); // resaltado con el color del texto: se ve igual sobre un fondo claro que sobre uno oscuro
 
   const lineas = useMemo(() => {
     const porId = new Map(productos.map((p) => [p.id, p]));
@@ -85,7 +87,7 @@ export function Carrito({ ocultarVacio = false }: { ocultarVacio?: boolean }) {
                   layout
                   key={l.productoId}
                   initial={{ opacity: 0, scale: 0.8 }}
-                  animate={{ opacity: 1, scale: 1, backgroundColor: l.productoId === ultimo ? ["rgba(250,250,250,0.3)", "rgba(250,250,250,0.06)"] : "rgba(250,250,250,0.06)" }}
+                  animate={{ opacity: 1, scale: 1, backgroundColor: l.productoId === ultimo ? [`rgba(${luz}, 0.3)`, `rgba(${luz}, 0.06)`] : `rgba(${luz}, 0.06)` }}
                   exit={{ opacity: 0, scale: 0.8 }}
                   transition={{ duration: 0.25, backgroundColor: { duration: 1.2 } }}
                   className="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs"
@@ -109,7 +111,7 @@ export function Carrito({ ocultarVacio = false }: { ocultarVacio?: boolean }) {
           whileTap={{ scale: 0.96 }}
           disabled={!lineas.length || ocupado}
           onClick={() => void confirmarTactil()}
-          className={`shrink-0 rounded-xl px-5 py-3.5 text-sm font-semibold transition-colors disabled:opacity-40 ${esperando ? "bg-claro text-fondo" : "border border-linea text-texto"}`}
+          className={`shrink-0 rounded-xl px-5 py-3.5 text-sm font-semibold transition-colors disabled:opacity-40 ${esperando ? "bg-claro text-sobre" : "border border-linea text-texto"}`}
         >
           {tx.confirmar}
         </motion.button>

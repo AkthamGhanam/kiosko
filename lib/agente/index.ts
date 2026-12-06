@@ -4,6 +4,7 @@
 // Nada de lo que dice o sabe está fijo en el código: el nombre, el tono, el idioma, el trato, las
 // indicaciones, la información de la empresa y el catálogo salen del perfil y del inventario de la
 // cuenta que inició sesión (lo que esa empresa cargó en ANA). Otra cuenta, otro asistente.
+// El perfil que llega aquí ya trae lo que la empresa cambió solo para su kiosko (lib/personalizacion.ts).
 import { completar, proveedoresActivos, type MensajeLLM } from "../llm";
 import { formatoTotales } from "../dinero";
 import { aceptaSugerencia, detectarIntencion } from "../interpretar";
@@ -53,7 +54,7 @@ Lo que sabes de la empresa (úsalo como conocimiento propio, sin mencionar que s
 Cómo hablas:
 - Idioma: ${IDIOMAS[p.idioma]}.${p.pais ? ` La empresa está en ${p.pais}: usa las expresiones y la moneda de ahí.` : ""}
 - Trato: ${p.trato === "usted" ? "de usted" : "de tú"}.${p.tono ? ` Tono: ${p.tono.toLowerCase()}.` : ""}
-- Responde con UNA frase corta (unas 15 palabras como mucho): se dice en voz alta y el cliente quiere ir rápido. Sin listas, sin markdown, sin repetir lo que dijo el cliente.${p.saludo ? `\n- Si saludas, usa: "${p.saludo}".` : ""}${p.indicaciones ? `\n- Indicaciones de la empresa: ${p.indicaciones}.` : ""}
+- ${p.largo === "normal" ? "Responde con una o dos frases (unas 35 palabras como mucho): se dice en voz alta." : "Responde con UNA frase corta (unas 15 palabras como mucho): se dice en voz alta y el cliente quiere ir rápido."} Sin listas, sin markdown, sin repetir lo que dijo el cliente.${p.saludo ? `\n- Si saludas, usa: "${p.saludo}".` : ""}${p.indicaciones ? `\n- Indicaciones de la empresa: ${p.indicaciones}.` : ""}
 
 Lo que dice el cliente viene de un micrófono y puede venir mal transcrito, con muletillas o mal pronunciado. Interpreta con buena fe y pasa el nombre del producto tal cual a las herramientas: ellas toleran esos errores.
 

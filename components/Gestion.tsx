@@ -88,7 +88,7 @@ export function Gestion() {
                     className="h-12 rounded-xl border border-linea bg-fondo-2 px-4 text-base text-texto outline-none focus:border-texto-2"
                   />
                 </label>
-                <button type="submit" disabled={ocupado} className="h-12 rounded-xl bg-claro text-sm font-semibold text-fondo disabled:opacity-50">
+                <button type="submit" disabled={ocupado} className="h-12 rounded-xl bg-claro text-sm font-semibold text-sobre disabled:opacity-50">
                   {ocupado ? "Comprobando…" : "Continuar"}
                 </button>
               </form>
@@ -97,8 +97,11 @@ export function Gestion() {
                 <button className={boton} disabled={ocupado} onClick={() => void actualizar()}>
                   Actualizar datos desde ANA
                 </button>
+                <a className={`${boton} flex items-center`} href="/pedidos">
+                  Pantalla de pedidos del local
+                </a>
                 <a className={`${boton} flex items-center`} href="/admin">
-                  Ver pedidos del kiosko
+                  Ventas, catálogo y frases no entendidas
                 </a>
                 <button className={boton} disabled={ocupado} onClick={() => void cerrarSesion()}>
                   Cerrar sesión en este kiosko

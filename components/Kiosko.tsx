@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { fijar, useKiosko } from "@/lib/cliente/store";
 import { cargarCuenta, comenzar, iniciarEscucha, refrescarCuenta } from "@/lib/cliente/orquestador";
-import { Orbe } from "./orbe/Orbe";
+import { Personaje } from "./Personaje";
+import { useTema } from "@/lib/cliente/tema";
 import { Acceso } from "./Acceso";
 import { Carrito } from "./Carrito";
 import { BarraEntrada } from "./BarraEntrada";
@@ -16,13 +17,17 @@ import { Gestion } from "./Gestion";
 import { useTextos } from "@/lib/cliente/textos";
 
 /**
- * Kiosko pensado para hablar: el orbe del asistente al centro, subtítulos y micrófono abajo.
- * No trae nada propio de ninguna empresa: se arma con los datos de la cuenta que inicia sesión.
+ * Kiosko pensado para hablar: el personaje del asistente al centro, subtítulos y micrófono abajo.
+ * No trae nada propio de ninguna empresa: se arma con los datos de la cuenta que inicia sesión y
+ * con lo que esa empresa eligió para su kiosko en el panel de ANA (fondo, personaje, voz, textos).
  * No hay campo de texto (nadie escribe en un kiosko); con ?teclado=1 aparece para pruebas.
  */
 export function Kiosko() {
   const pantalla = useKiosko((e) => e.pantalla);
   const idioma = useKiosko((e) => e.perfil.idioma);
+  const personalizacion = useKiosko((e) => e.personalizacion);
+  // fondo y colores de la cuenta; sin sesión, el diseño neutro
+  useTema(pantalla === "kiosko" ? personalizacion : null);
 
   useEffect(() => {
     void cargarCuenta();
@@ -41,7 +46,7 @@ export function Kiosko() {
         {pantalla === "cargando" && (
           <motion.div key="cargando" className="fondo-escena absolute inset-0" exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
             <div className="absolute inset-x-0 top-[12%] h-[50%] opacity-60">
-              <Orbe estado="pensando" />
+              <Personaje estado="pensando" neutro />
             </div>
           </motion.div>
         )}
@@ -70,6 +75,7 @@ function Escena() {
   const sinInventario = useKiosko((e) => e.sinInventario);
   const parcial = useKiosko((e) => e.textoParcial);
   const mic = useKiosko((e) => e.microfonoDisponible);
+  const textos = useKiosko((e) => e.personalizacion.textos);
   const tx = useTextos();
 
   useEffect(() => {
@@ -115,7 +121,7 @@ function Escena() {
             {/* El orbe: tocarlo también sirve para hablar */}
             <button type="button" onClick={() => iniciado && mic && fase === "pedido" && iniciarEscucha()} aria-label={perfil.asistente} className="relative min-h-[20vh] w-full flex-1 cursor-default outline-none">
               <span className="absolute inset-0">
-                <Orbe estado={fase === "factura" ? "reposo" : estado} />
+                <Personaje estado={fase === "factura" ? "reposo" : estado} />
               </span>
             </button>
 
@@ -161,12 +167,12 @@ function Escena() {
             onClick={() => void comenzar()}
             className="fixed inset-0 z-30 text-center"
             exit={{ opacity: 0, transition: { duration: 0.4 } }}
-            aria-label={tx.empezar}
+            aria-label={textos.empezar || tx.empezar}
           >
             <span className="absolute inset-x-0 bottom-[12vh] flex flex-col items-center gap-3 landscape:inset-y-0 landscape:bottom-0 landscape:left-1/2 landscape:justify-center">
-              {perfil.empresa && <span className="px-8 text-3xl font-semibold tracking-tight text-texto">{perfil.empresa}</span>}
+              {(textos.titulo || perfil.empresa) && <span className="text-balance px-8 text-3xl font-semibold tracking-tight text-texto">{textos.titulo || perfil.empresa}</span>}
               <motion.span animate={{ opacity: [0.55, 1, 0.55] }} transition={{ repeat: Infinity, duration: 2.4, ease: "easeInOut" }} className="rounded-full border border-linea bg-panel/60 px-8 py-4 text-base font-medium text-texto backdrop-blur">
-                {tx.empezar}
+                {textos.empezar || tx.empezar}
               </motion.span>
               {sinInventario && <span className="max-w-sm px-8 text-xs text-texto-3">{tx.sinProductos}</span>}
             </span>

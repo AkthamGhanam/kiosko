@@ -2,7 +2,7 @@
 // Orquesta la experiencia: sesión de la cuenta, conversación, carrito, voz y factura.
 // Todo lo que el asistente dice por su cuenta (saludo, "¿algo más?") sale del perfil de la cuenta.
 import { agregarMensaje, conversacionVacia, fijar, obtener, olvidarCuenta } from "./store";
-import { VozElevenLabs, VozNavegador, audioCtx, escuchar, escucharGrabando, fijarIdioma, grabacionSoportada, microfonoSoportado, type MotorVoz } from "./voz";
+import { VozElevenLabs, VozNavegador, audioCtx, escuchar, escucharGrabando, fijarIdioma, fijarVelocidad, grabacionSoportada, microfonoSoportado, type MotorVoz } from "./voz";
 import { pulso } from "./pulso";
 import { api, alTerminarSesion } from "./api";
 import type { ConfigVoz, DatosCuenta, FacturaCliente, ProductoCliente, RespuestaAsistente } from "./tipos";
@@ -16,11 +16,19 @@ let detenerEscucha: (() => void) | null = null;
 let turno = 0; // invalida respuestas viejas al reiniciar
 let cfgVoz: ConfigVoz = { tts: "navegador", stt: "navegador" };
 let enviando = false;
+/** la voz cambió en el panel: el motor se renueva antes de la próxima frase */
+let estrenarVoz = false;
 
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fr = () => frases(obtener().perfil);
 
 function motor() {
+  // motor() solo se llama al empezar una frase nueva o al callar la que suena: es buen momento para el cambio
+  if (estrenarVoz) {
+    voz?.callar();
+    voz = null;
+    estrenarVoz = false;
+  }
   if (!voz) voz = cfgVoz.tts === "elevenlabs" ? new VozElevenLabs() : new VozNavegador();
   return voz;
 }
@@ -37,17 +45,25 @@ function silenciar() {
 // ---------- sesión y datos de la cuenta ----------
 
 function aplicarCuenta(d: DatosCuenta) {
-  const otraCuenta = obtener().correo !== d.correo;
-  const otraVoz = cfgVoz.tts !== d.voz.tts;
+  const antes = obtener();
+  const otraCuenta = antes.correo !== d.correo;
+  // otra voz, otra velocidad u otro idioma: lo que ya estaba generado con la voz anterior no sirve
+  const vozDe = (p: DatosCuenta["personalizacion"], idioma: string) => `${p.voz.id}|${p.voz.velocidad}|${idioma}`;
+  const otraVoz = cfgVoz.tts !== d.voz.tts || (!otraCuenta && vozDe(antes.personalizacion, antes.perfil.idioma) !== vozDe(d.personalizacion, d.perfil.idioma));
   cfgVoz = d.voz;
   fijarIdioma(d.perfil.idioma);
-  if (otraCuenta || otraVoz) {
+  fijarVelocidad(d.personalizacion.voz.velocidad);
+  if (otraCuenta) {
     // cada cuenta tiene su propio asistente: no se reutiliza nada de la anterior (ni el audio en memoria)
     silenciar();
     voz = null;
+    estrenarVoz = false;
+  } else if (otraVoz) {
+    // la empresa cambió la voz en el panel: se estrena en la siguiente frase, sin cortar la que suena
+    estrenarVoz = true;
   }
   if (otraCuenta) olvidarCuenta("kiosko");
-  fijar({ pantalla: "kiosko", correo: d.correo, perfil: d.perfil, productos: d.productos, conectado: d.conectado, sinInventario: d.sinInventario });
+  fijar({ pantalla: "kiosko", correo: d.correo, perfil: d.perfil, personalizacion: d.personalizacion, productos: d.productos, conectado: d.conectado, sinInventario: d.sinInventario });
   if (cfgVoz.tts === "elevenlabs" && !obtener().iniciado) {
     // el saludo se genera de antemano para que suene sin espera al primer toque
     const m = motor();

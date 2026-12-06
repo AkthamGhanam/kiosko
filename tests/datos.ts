@@ -20,6 +20,7 @@ export async function vaciar() {
   await db.pedido.deleteMany();
   await db.consultaNoEntendida.deleteMany();
   await db.producto.deleteMany();
+  await db.imagenCuenta.deleteMany();
   await db.cuenta.deleteMany();
 }
 

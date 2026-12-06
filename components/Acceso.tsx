@@ -8,7 +8,7 @@ import { Orbe } from "./orbe/Orbe";
  * Acceso al kiosko: la misma cuenta con la que la empresa entra a su panel de ANA.
  * Quien inicia sesión define todo lo demás: su asistente, su información y su catálogo.
  */
-export function Acceso() {
+export function Acceso({ titulo = "Kiosko", detalle = "Inicia sesión con tu cuenta de ANA para preparar este kiosko con tu asistente y tu catálogo.", alEntrar }: { titulo?: string; detalle?: string; alEntrar?: () => void }) {
   const [correo, setCorreo] = useState("");
   const [clave, setClave] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +22,10 @@ export function Acceso() {
     const fallo = await entrar(correo.trim(), clave);
     setEntrando(false);
     if (fallo) setError(fallo);
-    else setClave("");
+    else {
+      setClave("");
+      alEntrar?.();
+    }
   }
 
   return (
@@ -32,8 +35,8 @@ export function Acceso() {
       </div>
       <motion.form onSubmit={enviar} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }} className="flex w-full max-w-sm flex-col gap-4 select-text">
         <div className="text-center">
-          <h1 className="text-2xl font-semibold tracking-tight">Kiosko</h1>
-          <p className="mt-1 text-sm text-texto-2">Inicia sesión con tu cuenta de ANA para preparar este kiosko con tu asistente y tu catálogo.</p>
+          <h1 className="text-2xl font-semibold tracking-tight">{titulo}</h1>
+          <p className="mt-1 text-sm text-texto-2">{detalle}</p>
         </div>
         <label className="flex flex-col gap-1.5 text-sm text-texto-2">
           Correo
@@ -61,7 +64,7 @@ export function Acceso() {
         <p role="alert" className={`min-h-5 text-sm text-aviso ${error ? "" : "invisible"}`}>
           {error ?? "."}
         </p>
-        <motion.button whileTap={{ scale: 0.98 }} type="submit" disabled={entrando} className="h-12 rounded-xl bg-claro text-base font-semibold text-fondo transition-opacity disabled:opacity-50">
+        <motion.button whileTap={{ scale: 0.98 }} type="submit" disabled={entrando} className="h-12 rounded-xl bg-claro text-base font-semibold text-sobre transition-opacity disabled:opacity-50">
           {entrando ? "Entrando…" : "Entrar"}
         </motion.button>
       </motion.form>
